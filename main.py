@@ -7,13 +7,18 @@ Uso:
     python main.py
 """
 
+import sys
+
 from src.olist_ETL import run_etl
 
 
 def main() -> None:
     """Lanza el pipeline completo del ETL."""
-    # TODO: añadir logging y manejo de errores a nivel de entrada.
-    run_etl()
+    try:
+        run_etl()
+    except (ValueError, RuntimeError, FileNotFoundError) as exc:
+        print(f"\n❌ ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

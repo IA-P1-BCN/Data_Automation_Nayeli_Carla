@@ -3,10 +3,18 @@
 from pathlib import Path
 
 import pandas as pd
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 
-from src.config import DATABASE_URL, GRAIN_KEYS, OUTPUT_DIR, QUERIES_DIR
+from src.config import (
+    DATABASE_URL,
+    GRAIN_KEYS,
+    OUTPUT_DIR,
+    PAYMENTS_TOTAL_SQL,
+    QUERIES_DIR,
+    REVENUE_COLUMNS,
+    REVENUE_TOLERANCE,
+)
 
 
 def get_engine() -> Engine:
@@ -17,14 +25,21 @@ def get_engine() -> Engine:
 
 def read_query(query_path: Path) -> str:
     """Devuelve el contenido SQL de un archivo."""
-    # TODO: comprobar que el archivo existe.
+    if not query_path.exists():
+        raise FileNotFoundError(f"No existe la consulta: {query_path}")
     return query_path.read_text(encoding="utf-8")
 
 
 def extract(query_path: Path, engine: Engine) -> pd.DataFrame:
     """Ejecuta una consulta SQL y devuelve el resultado como DataFrame."""
-    # TODO: usar pd.read_sql con la conexión.
-    raise NotImplementedError("Implementar la extracción de datos.")
+    query = read_query(query_path)
+
+    try:
+        return pd.read_sql(text(query), engine)
+    except Exception as exc:
+        raise RuntimeError(
+            f"{query_path.stem}: error ejecutando la consulta SQL: {exc}"
+        ) from exc
 
 
 def validate_grain(df: pd.DataFrame, dataset_name: str) -> str:
@@ -33,7 +48,12 @@ def validate_grain(df: pd.DataFrame, dataset_name: str) -> str:
     Falla si la clave del grano tiene duplicados. Formato de log:
     ``dataset - filas - clave - OK``.
     """
-    key = GRAIN_KEYS[dataset_name]
+    try:
+        key = GRAIN_KEYS[dataset_name]
+    except KeyError as exc:
+        raise ValueError(
+            f"{dataset_name}: no está definido en GRAIN_KEYS"
+        ) from exc
 
     if key not in df.columns:
         raise ValueError(f"{dataset_name}: falta la columna clave '{key}'")
@@ -44,16 +64,56 @@ def validate_grain(df: pd.DataFrame, dataset_name: str) -> str:
             f"{dataset_name}: {duplicates} filas duplicadas para la clave '{key}'"
         )
 
-    line = f"{dataset_name} - {len(df)} - {key} - OK"
-    print(line)
-    return line
+    return f"{dataset_name} - {len(df)} - {key} - OK"
 
 
 def log_grain_summary(datasets: dict[str, pd.DataFrame]) -> None:
     """Imprime el resumen de grano de todos los datasets procesados."""
     print("\n=== Resumen de validación de grano (US-03) ===")
     for dataset_name, df in datasets.items():
-        validate_grain(df, dataset_name)
+        print(validate_grain(df, dataset_name))
+
+
+def get_payments_total(engine: Engine) -> float:
+    """Devuelve SUM(payment_value) de la tabla order_payments."""
+    result = pd.read_sql(text(PAYMENTS_TOTAL_SQL), engine)
+    value = result["total"].iloc[0]
+    return float(value) if pd.notna(value) else 0.0
+
+
+def validate_revenue(
+    df: pd.DataFrame,
+    dataset_name: str,
+    payments_total: float,
+) -> str | None:
+    """Compara el revenue del dataset con SUM(payment_value) de order_payments.
+
+    Devuelve la línea de resumen, o ``None`` si el dataset no tiene revenue.
+    """
+    revenue_col = REVENUE_COLUMNS.get(dataset_name)
+    if revenue_col is None:
+        return None
+
+    if revenue_col not in df.columns:
+        raise ValueError(
+            f"{dataset_name}: falta la columna de revenue '{revenue_col}'"
+        )
+
+    dataset_total = float(df[revenue_col].sum())
+    difference = abs(dataset_total - payments_total)
+    tolerance = max(payments_total * REVENUE_TOLERANCE, 1.0)
+
+    if difference > tolerance:
+        raise ValueError(
+            f"{dataset_name}: revenue {dataset_total:.2f} != pagos "
+            f"{payments_total:.2f} "
+            f"(diferencia {difference:.2f} > {tolerance:.2f})"
+        )
+
+    return (
+        f"{dataset_name} - revenue {dataset_total:.2f} "
+        f"vs pagos {payments_total:.2f} - OK"
+    )
 
 
 def transform(df: pd.DataFrame) -> pd.DataFrame:
@@ -64,6 +124,44 @@ def transform(df: pd.DataFrame) -> pd.DataFrame:
 
 def run_etl() -> None:
     """Ejecuta el pipeline completo y guarda los CSV en ``output/``."""
-    # TODO: recorrer las consultas de queries/, extraer, transformar,
-    # validar el grano con validate_grain() y guardar cada DataFrame en output/.
-    raise NotImplementedError("Implementar el pipeline del ETL.")
+    engine = get_engine()
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    summary: list[str] = []
+    failed = False
+
+    try:
+        payments_total = get_payments_total(engine)
+        query_paths = sorted(QUERIES_DIR.glob("*.sql"))
+
+        if not query_paths:
+            raise FileNotFoundError(
+                f"No se encontraron consultas .sql en {QUERIES_DIR}"
+            )
+
+        for query_path in query_paths:
+            dataset_name = query_path.stem
+            df = transform(extract(query_path, engine))
+
+            # Validar siempre antes de guardar: si falla, el CSV no se escribe.
+            summary.append(validate_grain(df, dataset_name))
+            revenue_line = validate_revenue(df, dataset_name, payments_total)
+            if revenue_line:
+                summary.append(revenue_line)
+
+            output_path = OUTPUT_DIR / f"{dataset_name}.csv"
+            df.to_csv(output_path, index=False)
+    except Exception:
+        failed = True
+        raise
+    finally:
+        print("\n=== Resumen de validación (US-03) ===")
+        if summary:
+            for line in summary:
+                print(f"  {line}")
+        else:
+            print("  (sin datasets validados)")
+
+        if failed:
+            print("=== Ejecución detenida: hay validaciones fallidas ===")
+        else:
+            print(f"=== {len(summary)} comprobaciones OK ===")
