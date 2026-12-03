@@ -26,3 +26,13 @@ DATABASE_URL = (
 # --- Rutas del proyecto --------------------------------------------------
 OUTPUT_DIR = BASE_DIR / "output"
 QUERIES_DIR = BASE_DIR / "queries"
+
+# --- Validación de grano (US-03) ----------------------------------------
+# Única fuente de verdad: nombre del dataset -> columna que define su grano.
+# La clave debe coincidir con el GROUP BY de la consulta de queries/.
+GRAIN_KEYS = {
+    "clientes_actividad": "customer_unique_id",
+    "catalogo_productos": "product_id",
+    "vendedores": "seller_id",
+    "entregas_retrasos": "order_id",
+}

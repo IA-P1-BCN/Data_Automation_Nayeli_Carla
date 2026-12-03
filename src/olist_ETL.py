@@ -6,7 +6,7 @@ import pandas as pd
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 
-from src.config import DATABASE_URL, OUTPUT_DIR, QUERIES_DIR
+from src.config import DATABASE_URL, GRAIN_KEYS, OUTPUT_DIR, QUERIES_DIR
 
 
 def get_engine() -> Engine:
@@ -27,10 +27,33 @@ def extract(query_path: Path, engine: Engine) -> pd.DataFrame:
     raise NotImplementedError("Implementar la extracción de datos.")
 
 
-def validate(df: pd.DataFrame, key: str) -> None:
-    """Valida el grano: la clave indicada no debe tener duplicados."""
-    # TODO: comprobar df[key].duplicated() y lanzar ValueError si hay duplicados.
-    raise NotImplementedError("Implementar la validación del grano.")
+def validate_grain(df: pd.DataFrame, dataset_name: str) -> str:
+    """Valida el grano de un dataset y devuelve su línea de resumen.
+
+    Falla si la clave del grano tiene duplicados. Formato de log:
+    ``dataset - filas - clave - OK``.
+    """
+    key = GRAIN_KEYS[dataset_name]
+
+    if key not in df.columns:
+        raise ValueError(f"{dataset_name}: falta la columna clave '{key}'")
+
+    duplicates = int(df[key].duplicated().sum())
+    if duplicates:
+        raise ValueError(
+            f"{dataset_name}: {duplicates} filas duplicadas para la clave '{key}'"
+        )
+
+    line = f"{dataset_name} - {len(df)} - {key} - OK"
+    print(line)
+    return line
+
+
+def log_grain_summary(datasets: dict[str, pd.DataFrame]) -> None:
+    """Imprime el resumen de grano de todos los datasets procesados."""
+    print("\n=== Resumen de validación de grano (US-03) ===")
+    for dataset_name, df in datasets.items():
+        validate_grain(df, dataset_name)
 
 
 def transform(df: pd.DataFrame) -> pd.DataFrame:
@@ -41,6 +64,6 @@ def transform(df: pd.DataFrame) -> pd.DataFrame:
 
 def run_etl() -> None:
     """Ejecuta el pipeline completo y guarda los CSV en ``output/``."""
-    # TODO: recorrer las consultas de queries/, extraer, validar,
-    # transformar y guardar cada DataFrame en output/.
+    # TODO: recorrer las consultas de queries/, extraer, transformar,
+    # validar el grano con validate_grain() y guardar cada DataFrame en output/.
     raise NotImplementedError("Implementar el pipeline del ETL.")
