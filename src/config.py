@@ -36,3 +36,21 @@ GRAIN_KEYS = {
     "vendedores": "seller_id",
     "entregas_retrasos": "order_id",
 }
+
+# --- Validación de revenue (US-03) --------------------------------------
+# Tolerancia relativa entre el revenue del dataset y SUM(payment_value).
+# En Olist la diferencia natural entre price+freight y payment_value es ~1%;
+# 2% la permite pero sigue detectando el JOIN inflado (~26%).
+REVENUE_TOLERANCE = 0.02
+
+# Columna de ingresos de cada dataset. Si un dataset no tiene revenue,
+# quítalo de este diccionario y se omitirá esa comprobación.
+REVENUE_COLUMNS = {
+    "clientes_actividad": "revenue",
+    "catalogo_productos": "revenue",
+    "vendedores": "revenue",
+    "entregas_retrasos": "revenue",
+}
+
+# Consulta de referencia para el total de pagos.
+PAYMENTS_TOTAL_SQL = "SELECT SUM(payment_value) AS total FROM order_payments"
