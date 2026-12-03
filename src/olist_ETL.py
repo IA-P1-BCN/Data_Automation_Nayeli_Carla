@@ -28,16 +28,22 @@ def extract(query_path: Path, engine: Engine) -> pd.DataFrame:
 
 
 def validate_grain(df: pd.DataFrame, dataset_name: str) -> str:
-    """Registra el grano de un dataset y devuelve su línea de resumen.
+    """Valida el grano de un dataset y devuelve su línea de resumen.
 
-    Formato de log: ``dataset - filas - clave - OK``.
+    Falla si la clave del grano tiene duplicados. Formato de log:
+    ``dataset - filas - clave - OK``.
     """
     key = GRAIN_KEYS[dataset_name]
 
     if key not in df.columns:
         raise ValueError(f"{dataset_name}: falta la columna clave '{key}'")
 
-    # TODO(#1): comprobar df[key].duplicated() y lanzar ValueError.
+    duplicates = int(df[key].duplicated().sum())
+    if duplicates:
+        raise ValueError(
+            f"{dataset_name}: {duplicates} filas duplicadas para la clave '{key}'"
+        )
+
     line = f"{dataset_name} - {len(df)} - {key} - OK"
     print(line)
     return line
