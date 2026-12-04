@@ -60,11 +60,15 @@ ORDER BY revenue DESC, pm.product_id;
 -- ------------------------------------------------------------
 -- Comprobaciones en MySQL (ejecutar aparte, no forman parte del ETL):
 --
--- 1) Número de filas del resultado:
---    SELECT COUNT(*) AS rows
+-- 1) Filas vs claves distintas (COUNT(*) vs COUNT(DISTINCT key)):
+--    SELECT
+--        COUNT(*) AS filas,
+--        COUNT(DISTINCT product_id) AS claves_distintas,
+--        COUNT(*) - COUNT(DISTINCT product_id) AS duplicados
 --    FROM ( <pegar aquí la consulta de arriba sin ORDER BY> ) AS q;
+--    Esperado: duplicados = 0. Si no, la query no respeta el grano.
 --
--- 2) Duplicados de la clave de grano:
+-- 2) Detalle de las claves duplicadas:
 --    SELECT product_id, COUNT(*) AS n
 --    FROM ( <pegar aquí la consulta de arriba sin ORDER BY> ) AS q
 --    GROUP BY product_id
