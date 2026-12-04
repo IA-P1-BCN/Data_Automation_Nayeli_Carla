@@ -130,6 +130,65 @@ El primer trabajo del equipo no es código. Es decidir tres cosas y escribirlas 
 > En un ETL automatizado ese error se repite en **cada ejecución** y nadie lo revisa.
 > Por eso el ETL tiene que **comprobar el grano solo** (ver checklist).
 
+## 📐 Grain & KPIs
+
+**Audience:** the Olist team that supports sellers. The dashboard shows what makes sellers
+sell more: best categories and states, on-time delivery and customer reviews.
+
+### Grain of each dataset
+
+| Dataset | Each row is… | Key | Filter columns |
+| :--- | :--- | :--- | :--- |
+| `clientes_actividad` | one real customer | `customer_unique_id` | `customer_state`, `first_purchase_year` |
+| `catalogo_productos` | one product with sales | `product_id` | none |
+| `vendedores` | one seller with sales | `seller_id` | `state` (seller's state, **not** the customer's) |
+| `entregas_retrasos` | one order | `order_id` | `customer_state`, `year`, `month` |
+
+The keys match `GRAIN_KEYS` in `src/config.py`. The ETL fails if any key is duplicated.
+
+**Revenue** means `price + freight_value` from `order_items` in all four datasets.
+The ETL checks it against `SUM(payment_value)` from `order_payments` (tolerance `REVENUE_TOLERANCE` = 2%).
+
+### KPIs
+
+All KPIs come from `entregas_retrasos`, so the year and state filters apply to all of them.
+
+| KPI | Formula | Source dataset |
+| :--- | :--- | :--- |
+| Total revenue | `SUM(revenue)` | `entregas_retrasos` |
+| Number of orders | `COUNT(order_id)` | `entregas_retrasos` |
+| Average ticket | total revenue / number of orders | `entregas_retrasos` |
+| % late deliveries | `SUM(is_late) / COUNT(is_late) × 100` (delivered orders only) | `entregas_retrasos` |
+| Average review score | `AVG(review_score)` (1–5) | `entregas_retrasos` |
+
+> [!WARNING]
+> Do not count orders from `vendedores`: an order with two sellers is counted once per seller.
+
+### Suggested charts
+
+| Axis | Chart | Source dataset |
+| :--- | :--- | :--- |
+| Time | Revenue by month | `entregas_retrasos` |
+| Geography | Revenue by customer state | `entregas_retrasos` |
+| Categories | Top 10 categories by revenue | `catalogo_productos` |
+| Sellers | Top sellers: revenue vs average review score | `vendedores` |
+
+### Optional extra: seller card
+
+A sidebar selector "Choose a seller" (`seller_id`) shows that seller's figures **next to the
+marketplace average**, so the Olist team can see where a seller stands and what to improve.
+
+| Metric | Seller value | Compared with | Source dataset |
+| :--- | :--- | :--- | :--- |
+| Revenue | `revenue` | rank among all sellers (e.g. top 10%) | `vendedores` |
+| Orders | `orders` | median orders per seller | `vendedores` |
+| Average ticket | `average_ticket` | marketplace average ticket | `vendedores` |
+| Average review score | `average_review_score` | marketplace average score | `vendedores` |
+
+Limits: `vendedores` has one row per seller with all-time totals, so the card has no year
+filter and no % late deliveries. A full seller view (sales by month, late deliveries) would
+need a new dataset with grain "one seller × order", out of scope for this delivery.
+
 ## 🧰 Tecnologías
 
 - **Python**
