@@ -170,6 +170,72 @@ Run `python main.py` again. The dashboard reads the new CSVs when you reload the
 | `Table 'olist.orders' doesn't exist` | The data is not loaded yet (step 6) |
 | `... filas duplicadas para la clave ...` | A query breaks its grain: see [Grain & KPIs](#-grain--kpis) |
 
+## ⚙️ How the automation works
+
+### The flow
+
+```mermaid
+flowchart LR
+    A[(MySQL<br/>9 Olist tables)] -->|queries/*.sql| B[Extract<br/>pandas.read_sql]
+    B --> C{Validate<br/>grain + revenue}
+    C -->|OK| D[Export<br/>output/*.csv]
+    C -->|fails| E[Stop<br/>CSV not written<br/>exit code 1]
+    D --> F[Streamlit<br/>dashboard]
+```
+
+`python main.py` runs these steps **for every `.sql` file** in `queries/`, with no manual work:
+
+1. **Connect.** `get_engine()` reads the credentials from `.env` and tests the connection.
+   If MySQL is down or `.env` is wrong, it stops with a clear message.
+2. **Find the queries.** Every `queries/*.sql` file is one dataset, and the CSV takes the file name.
+   To add a dataset, add a `.sql` file and its key in `GRAIN_KEYS`: no other code changes.
+3. **Extract.** `read_query()` removes the comments and the final `;`, then `extract()` runs the
+   query and returns a pandas DataFrame.
+4. **Transform.** `transform()` is the place for cleaning before export. Today the SQL already
+   returns clean columns, so it passes the data through unchanged.
+5. **Validate.** Grain check and revenue check (see below). **If a check fails, the ETL stops
+   before writing that CSV**, so the dashboard never reads wrong data.
+6. **Export.** `output/<query_name>.csv` is written (or replaced).
+7. **Report.** The log shows every step and a validation summary. The program exits with code `0`
+   (OK) or `1` (error), so another script or a scheduled task can tell whether it worked.
+
+### What each file does
+
+| File | Role |
+| :--- | :--- |
+| `main.py` | Entry point: sets up logging, runs the ETL, turns errors into clear messages and exit codes |
+| `src/config.py` | Reads `.env`; defines paths, `GRAIN_KEYS`, `REVENUE_COLUMNS` and `REVENUE_TOLERANCE` |
+| `src/olist_ETL.py` | The pipeline: `get_engine`, `read_query`, `extract`, `transform`, `validate_grain`, `validate_revenue`, `run_etl` |
+| `queries/*.sql` | One query per dataset. The header documents its grain, key and columns |
+| `scripts/load_data.py` | One-time setup: loads the Kaggle CSVs into MySQL |
+| `dashboard/app.py` | Reads `output/*.csv` and shows KPIs, charts and filters |
+
+### How the grain is validated on every run
+
+A wrong `JOIN` does not raise an error: it silently repeats rows and inflates the numbers.
+In Olist, joining orders with items, payments and reviews without aggregating first inflates
+revenue by about **26%**. In an automated ETL that mistake would repeat on every run, so the ETL
+checks it by itself:
+
+| Check | How | Fails when |
+| :--- | :--- | :--- |
+| **Grain** (`validate_grain`) | The key column of each dataset (from `GRAIN_KEYS`) must have no duplicates | Any key appears twice, e.g. the same `order_id` in two rows |
+| **Revenue** (`validate_revenue`) | `SUM(revenue)` of each dataset is compared with `SUM(payment_value)` from `order_payments` | The difference is over 2% (`REVENUE_TOLERANCE`) |
+
+Why 2%: revenue is `price + freight_value` from `order_items`, which is naturally about 1% lower
+than the payments total (15.84M vs 16.01M). 2% accepts that gap but still catches a 26% inflation.
+
+Example of a failed run:
+
+```
+ERROR | === ETL detenido: no se han generado todos los CSV ===
+ERROR | ❌ vendedores: 3072 filas duplicadas para la clave 'state'
+```
+
+Each `.sql` file also ends with a **"Comprobaciones en MySQL"** block: the same checks
+(`COUNT(*)` vs `COUNT(DISTINCT key)`, revenue reconciliation) to run by hand in MySQL Workbench
+while writing a query.
+
 ## 📐 Grain & KPIs
 
 ### Grain of each dataset
