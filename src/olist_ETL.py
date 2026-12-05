@@ -1,13 +1,20 @@
 """Extracción, validación y transformación del ETL de Olist."""
 
+import logging
+import time
 from pathlib import Path
 
 import pandas as pd
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
 
 from src.config import (
     DATABASE_URL,
+    DB_HOST,
+    DB_NAME,
+    DB_PORT,
+    DB_USER,
     GRAIN_KEYS,
     OUTPUT_DIR,
     PAYMENTS_TOTAL_SQL,
@@ -16,18 +23,47 @@ from src.config import (
     REVENUE_TOLERANCE,
 )
 
+logger = logging.getLogger(__name__)
+
 
 def get_engine() -> Engine:
-    """Crea y devuelve la conexión a MySQL."""
-    # TODO: gestionar errores de conexión con mensajes claros.
-    return create_engine(DATABASE_URL)
+    """Crea la conexión a MySQL y comprueba que funciona.
+
+    Lanza ConnectionError con un mensaje claro si no se puede conectar.
+    """
+    engine = create_engine(DATABASE_URL)
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except SQLAlchemyError as exc:
+        raise ConnectionError(
+            f"No se puede conectar a MySQL en {DB_HOST}:{DB_PORT} "
+            f"(base '{DB_NAME}', usuario '{DB_USER}').\n"
+            "  Revisa que:\n"
+            "  - MySQL esté en marcha (p. ej. el contenedor de Docker).\n"
+            "  - Los datos de tu .env (host, puerto, usuario, contraseña, "
+            "base) sean correctos.\n"
+            f"  Detalle: {exc.orig if exc.orig else exc}"
+        ) from exc
+    return engine
 
 
 def read_query(query_path: Path) -> str:
-    """Devuelve el contenido SQL de un archivo."""
+    """Devuelve la consulta SQL de un archivo, lista para ejecutar.
+
+    Quita las líneas de comentario y el ';' final: el conector de MySQL
+    falla ("Commands out of sync") si hay texto después del ';'.
+    """
     if not query_path.exists():
         raise FileNotFoundError(f"No existe la consulta: {query_path}")
-    return query_path.read_text(encoding="utf-8")
+
+    lines = query_path.read_text(encoding="utf-8").splitlines()
+    sql_lines = [line for line in lines if not line.lstrip().startswith("--")]
+    query = "\n".join(sql_lines).strip().rstrip(";").strip()
+
+    if not query:
+        raise ValueError(f"{query_path.name}: no contiene ninguna consulta SQL")
+    return query
 
 
 def extract(query_path: Path, engine: Engine) -> pd.DataFrame:
@@ -68,10 +104,10 @@ def validate_grain(df: pd.DataFrame, dataset_name: str) -> str:
 
 
 def log_grain_summary(datasets: dict[str, pd.DataFrame]) -> None:
-    """Imprime el resumen de grano de todos los datasets procesados."""
-    print("\n=== Resumen de validación de grano (US-03) ===")
+    """Muestra en el log el resumen de grano de todos los datasets procesados."""
+    logger.info("=== Resumen de validación de grano (US-03) ===")
     for dataset_name, df in datasets.items():
-        print(validate_grain(df, dataset_name))
+        logger.info("  %s", validate_grain(df, dataset_name))
 
 
 def get_payments_total(engine: Engine) -> float:
@@ -124,7 +160,12 @@ def transform(df: pd.DataFrame) -> pd.DataFrame:
 
 def run_etl() -> None:
     """Ejecuta el pipeline completo y guarda los CSV en ``output/``."""
+    start = time.perf_counter()
+    logger.info("Inicio del ETL de Olist")
+
     engine = get_engine()
+    logger.info("Conexión a MySQL OK")
+
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     summary: list[str] = []
     failed = False
@@ -137,31 +178,42 @@ def run_etl() -> None:
             raise FileNotFoundError(
                 f"No se encontraron consultas .sql en {QUERIES_DIR}"
             )
+        total = len(query_paths)
+        logger.info("%d consultas encontradas en %s/", total, QUERIES_DIR.name)
 
-        for query_path in query_paths:
+        for position, query_path in enumerate(query_paths, start=1):
             dataset_name = query_path.stem
+            step = f"[{position}/{total}] {dataset_name}:"
+
+            logger.info("%s extrayendo...", step)
             df = transform(extract(query_path, engine))
+            logger.info("%s %d filas, %d columnas", step, len(df), len(df.columns))
 
             # Validar siempre antes de guardar: si falla, el CSV no se escribe.
             summary.append(validate_grain(df, dataset_name))
             revenue_line = validate_revenue(df, dataset_name, payments_total)
             if revenue_line:
                 summary.append(revenue_line)
+            logger.info("%s validación OK", step)
 
             output_path = OUTPUT_DIR / f"{dataset_name}.csv"
             df.to_csv(output_path, index=False)
+            logger.info("%s guardado en %s/%s", step, OUTPUT_DIR.name, output_path.name)
+
+        elapsed = time.perf_counter() - start
+        logger.info("ETL terminado: %d CSV en %s/ (%.1f s)", total, OUTPUT_DIR.name, elapsed)
     except Exception:
         failed = True
         raise
     finally:
-        print("\n=== Resumen de validación (US-03) ===")
+        logger.info("=== Resumen de validación (US-03) ===")
         if summary:
             for line in summary:
-                print(f"  {line}")
+                logger.info("  %s", line)
         else:
-            print("  (sin datasets validados)")
+            logger.info("  (sin datasets validados)")
 
         if failed:
-            print("=== Ejecución detenida: hay validaciones fallidas ===")
+            logger.error("=== ETL detenido: no se han generado todos los CSV ===")
         else:
-            print(f"=== {len(summary)} comprobaciones OK ===")
+            logger.info("=== %d comprobaciones OK ===", len(summary))
