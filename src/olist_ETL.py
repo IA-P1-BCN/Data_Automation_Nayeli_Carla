@@ -1,5 +1,7 @@
 """Extracción, validación y transformación del ETL de Olist."""
 
+import logging
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -20,6 +22,8 @@ from src.config import (
     REVENUE_COLUMNS,
     REVENUE_TOLERANCE,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def get_engine() -> Engine:
@@ -156,7 +160,12 @@ def transform(df: pd.DataFrame) -> pd.DataFrame:
 
 def run_etl() -> None:
     """Ejecuta el pipeline completo y guarda los CSV en ``output/``."""
+    start = time.perf_counter()
+    logger.info("Inicio del ETL de Olist")
+
     engine = get_engine()
+    logger.info("Conexión a MySQL OK")
+
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     summary: list[str] = []
     failed = False
@@ -169,19 +178,30 @@ def run_etl() -> None:
             raise FileNotFoundError(
                 f"No se encontraron consultas .sql en {QUERIES_DIR}"
             )
+        total = len(query_paths)
+        logger.info("%d consultas encontradas en %s/", total, QUERIES_DIR.name)
 
-        for query_path in query_paths:
+        for position, query_path in enumerate(query_paths, start=1):
             dataset_name = query_path.stem
+            step = f"[{position}/{total}] {dataset_name}:"
+
+            logger.info("%s extrayendo...", step)
             df = transform(extract(query_path, engine))
+            logger.info("%s %d filas, %d columnas", step, len(df), len(df.columns))
 
             # Validar siempre antes de guardar: si falla, el CSV no se escribe.
             summary.append(validate_grain(df, dataset_name))
             revenue_line = validate_revenue(df, dataset_name, payments_total)
             if revenue_line:
                 summary.append(revenue_line)
+            logger.info("%s validación OK", step)
 
             output_path = OUTPUT_DIR / f"{dataset_name}.csv"
             df.to_csv(output_path, index=False)
+            logger.info("%s guardado en %s/%s", step, OUTPUT_DIR.name, output_path.name)
+
+        elapsed = time.perf_counter() - start
+        logger.info("ETL terminado: %d CSV en %s/ (%.1f s)", total, OUTPUT_DIR.name, elapsed)
     except Exception:
         failed = True
         raise

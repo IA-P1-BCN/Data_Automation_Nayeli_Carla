@@ -7,6 +7,7 @@ Uso:
     python main.py
 """
 
+import logging
 import sys
 
 from src.olist_ETL import run_etl
@@ -14,6 +15,11 @@ from src.olist_ETL import run_etl
 
 def main() -> None:
     """Lanza el pipeline completo del ETL."""
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s | %(levelname)s | %(message)s",
+        datefmt="%H:%M:%S",
+    )
     try:
         run_etl()
     except (ConnectionError, ValueError, RuntimeError, FileNotFoundError) as exc:
