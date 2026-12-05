@@ -1,0 +1,23 @@
+# MySQL 8.0 para el proyecto Olist.
+# Lee DB_PASSWORD, DB_NAME y DB_PORT de tu archivo .env (no hay contraseñas aquí).
+# Uso: docker compose up -d
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: olist_mysql
+    command: --character-set-server=utf8mb4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD}
+      MYSQL_DATABASE: ${DB_NAME:-olist}
+    ports:
+      - "${DB_PORT:-3306}:3306"
+    volumes:
+      - olist_mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 5s
+      retries: 20
+
+volumes:
+  olist_mysql_data:
+    name: olist_mysql_data
