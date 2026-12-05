@@ -24,10 +24,21 @@ def get_engine() -> Engine:
 
 
 def read_query(query_path: Path) -> str:
-    """Devuelve el contenido SQL de un archivo."""
+    """Devuelve la consulta SQL de un archivo, lista para ejecutar.
+
+    Quita las líneas de comentario y el ';' final: el conector de MySQL
+    falla ("Commands out of sync") si hay texto después del ';'.
+    """
     if not query_path.exists():
         raise FileNotFoundError(f"No existe la consulta: {query_path}")
-    return query_path.read_text(encoding="utf-8")
+
+    lines = query_path.read_text(encoding="utf-8").splitlines()
+    sql_lines = [line for line in lines if not line.lstrip().startswith("--")]
+    query = "\n".join(sql_lines).strip().rstrip(";").strip()
+
+    if not query:
+        raise ValueError(f"{query_path.name}: no contiene ninguna consulta SQL")
+    return query
 
 
 def extract(query_path: Path, engine: Engine) -> pd.DataFrame:
