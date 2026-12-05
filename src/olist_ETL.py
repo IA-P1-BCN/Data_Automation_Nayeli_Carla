@@ -5,9 +5,14 @@ from pathlib import Path
 import pandas as pd
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
 
 from src.config import (
     DATABASE_URL,
+    DB_HOST,
+    DB_NAME,
+    DB_PORT,
+    DB_USER,
     GRAIN_KEYS,
     OUTPUT_DIR,
     PAYMENTS_TOTAL_SQL,
@@ -18,9 +23,25 @@ from src.config import (
 
 
 def get_engine() -> Engine:
-    """Crea y devuelve la conexión a MySQL."""
-    # TODO: gestionar errores de conexión con mensajes claros.
-    return create_engine(DATABASE_URL)
+    """Crea la conexión a MySQL y comprueba que funciona.
+
+    Lanza ConnectionError con un mensaje claro si no se puede conectar.
+    """
+    engine = create_engine(DATABASE_URL)
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except SQLAlchemyError as exc:
+        raise ConnectionError(
+            f"No se puede conectar a MySQL en {DB_HOST}:{DB_PORT} "
+            f"(base '{DB_NAME}', usuario '{DB_USER}').\n"
+            "  Revisa que:\n"
+            "  - MySQL esté en marcha (p. ej. el contenedor de Docker).\n"
+            "  - Los datos de tu .env (host, puerto, usuario, contraseña, "
+            "base) sean correctos.\n"
+            f"  Detalle: {exc.orig if exc.orig else exc}"
+        ) from exc
+    return engine
 
 
 def read_query(query_path: Path) -> str:

@@ -16,7 +16,7 @@ def main() -> None:
     """Lanza el pipeline completo del ETL."""
     try:
         run_etl()
-    except (ValueError, RuntimeError, FileNotFoundError) as exc:
+    except (ConnectionError, ValueError, RuntimeError, FileNotFoundError) as exc:
         print(f"\n❌ ERROR: {exc}", file=sys.stderr)
         sys.exit(1)
 
