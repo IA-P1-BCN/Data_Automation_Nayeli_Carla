@@ -104,10 +104,10 @@ def validate_grain(df: pd.DataFrame, dataset_name: str) -> str:
 
 
 def log_grain_summary(datasets: dict[str, pd.DataFrame]) -> None:
-    """Imprime el resumen de grano de todos los datasets procesados."""
-    print("\n=== Resumen de validación de grano (US-03) ===")
+    """Muestra en el log el resumen de grano de todos los datasets procesados."""
+    logger.info("=== Resumen de validación de grano (US-03) ===")
     for dataset_name, df in datasets.items():
-        print(validate_grain(df, dataset_name))
+        logger.info("  %s", validate_grain(df, dataset_name))
 
 
 def get_payments_total(engine: Engine) -> float:
@@ -206,14 +206,14 @@ def run_etl() -> None:
         failed = True
         raise
     finally:
-        print("\n=== Resumen de validación (US-03) ===")
+        logger.info("=== Resumen de validación (US-03) ===")
         if summary:
             for line in summary:
-                print(f"  {line}")
+                logger.info("  %s", line)
         else:
-            print("  (sin datasets validados)")
+            logger.info("  (sin datasets validados)")
 
         if failed:
-            print("=== Ejecución detenida: hay validaciones fallidas ===")
+            logger.error("=== ETL detenido: no se han generado todos los CSV ===")
         else:
-            print(f"=== {len(summary)} comprobaciones OK ===")
+            logger.info("=== %d comprobaciones OK ===", len(summary))
