@@ -5,8 +5,8 @@
 -- Es la fuente de los 5 KPIs del dashboard (ver README, Grain & KPIs).
 --
 -- Columnas esperadas:
---   order_id, customer_unique_id, customer_state, purchase_date, year,
---   month, order_status, revenue, estimated_delivery_date,
+--   order_id, customer_unique_id, customer_city, customer_state,
+--   purchase_date, year, month, order_status, revenue, estimated_delivery_date,
 --   delivered_date, delivery_days, is_late, review_score
 --
 -- Notas de grano:
@@ -18,11 +18,13 @@
 --     NULL si no se entregó.
 --   * review_score = media de las reseñas del pedido (1-5).
 --   * year, month y customer_state sirven para los filtros del dashboard.
+--   * customer_city (1 por cliente, sin duplicar) sirve para el top de ciudades.
 -- ============================================================
 
 SELECT
     o.order_id,
     c.customer_unique_id,
+    c.customer_city,
     c.customer_state,
     o.order_purchase_timestamp AS purchase_date,
     YEAR(o.order_purchase_timestamp) AS year,
