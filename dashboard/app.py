@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pandas as pd
+import plotly.express as px
 import streamlit as st
 
 OUTPUT_DIR = Path(__file__).resolve().parent.parent / "output"
@@ -165,9 +166,7 @@ def render_kpis(entregas: pd.DataFrame) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Funciones de gráficos (placeholders para US-07 / US-08).
-# Cada gráfica vive en su propia función para que las stories siguientes
-# puedan reemplazarla sin tocar el resto del dashboard.
+# Funciones de gráficos. Cada una recibe datos ya filtrados.
 # ---------------------------------------------------------------------------
 
 
@@ -182,20 +181,110 @@ def chart_customer_behavior(df: pd.DataFrame) -> None:
 
 
 def chart_revenue_by_state(df: pd.DataFrame) -> None:
-    """US-08: ingresos por estado."""
-    st.info("Gráfico de ingresos por estado (US-08) — pendiente de implementar.")
+    """US-08: ingresos por estado (barras, ordenado desc)."""
+    required = {"customer_state", "revenue"}
+    if df.empty or not required.issubset(df.columns):
+        st.info("No hay datos de estado/ingresos para mostrar.")
+        return
+
+    data = df[["customer_state", "revenue"]].copy()
+    data["customer_state"] = data["customer_state"].astype(str).str.strip()
+    data["revenue"] = pd.to_numeric(data["revenue"], errors="coerce").fillna(0)
+    data = data[data["customer_state"] != ""]
+
+    grouped = (
+        data.groupby("customer_state", as_index=False)["revenue"]
+        .sum()
+        .sort_values("revenue", ascending=False)
+    )
+
+    if grouped.empty:
+        st.info("No hay datos para los filtros seleccionados.")
+        return
+
+    fig = px.bar(
+        grouped,
+        x="customer_state",
+        y="revenue",
+        labels={"customer_state": "Estado", "revenue": "Ingresos (R$)"},
+        title="Ingresos por estado",
+        text_auto=".2s",
+    )
+    fig.update_layout(
+        xaxis={"categoryorder": "total descending", "tickangle": -45},
+        margin=dict(t=50, b=40),
+    )
+    st.plotly_chart(fig, use_container_width=True)
 
 
 def chart_top_sellers_categories(
     vendedores: pd.DataFrame,
     catalogo: pd.DataFrame,
 ) -> None:
-    """US-08: top vendedores y categorías."""
-    st.info("Gráfico de top vendedores/categorías (US-08) — pendiente de implementar.")
+    """US-08: top vendedores y categorías por ingresos (Top 10)."""
+    tabs = st.tabs(["Top categorías", "Top vendedores"])
+
+    with tabs[0]:
+        if catalogo.empty or not {"category", "revenue"}.issubset(catalogo.columns):
+            st.info("No hay datos de categorías para mostrar.")
+        else:
+            top_cat = (
+                catalogo.assign(
+                    category=catalogo["category"].fillna("unknown").astype(str),
+                    revenue=pd.to_numeric(catalogo["revenue"], errors="coerce").fillna(0),
+                )
+                .groupby("category", as_index=False)["revenue"]
+                .sum()
+                .nlargest(10, "revenue")
+                .sort_values("revenue", ascending=True)
+            )
+            fig = px.bar(
+                top_cat,
+                x="revenue",
+                y="category",
+                orientation="h",
+                labels={"category": "Categoría (EN)", "revenue": "Ingresos (R$)"},
+                title="Top 10 categorías por ingresos",
+                text_auto=".2s",
+            )
+            fig.update_layout(
+                yaxis={"categoryorder": "total ascending"},
+                margin=dict(t=50, l=10, r=10),
+            )
+            st.plotly_chart(fig, use_container_width=True)
+
+    with tabs[1]:
+        if vendedores.empty or not {"seller_id", "revenue"}.issubset(vendedores.columns):
+            st.info("No hay datos de vendedores para mostrar.")
+        else:
+            top_sellers = (
+                vendedores.assign(
+                    seller_id=vendedores["seller_id"].astype(str),
+                    revenue=pd.to_numeric(vendedores["revenue"], errors="coerce").fillna(0),
+                )
+                .groupby("seller_id", as_index=False)["revenue"]
+                .sum()
+                .nlargest(10, "revenue")
+                .sort_values("revenue", ascending=True)
+            )
+            fig = px.bar(
+                top_sellers,
+                x="revenue",
+                y="seller_id",
+                orientation="h",
+                labels={"seller_id": "Seller ID", "revenue": "Ingresos (R$)"},
+                title="Top 10 vendedores por ingresos",
+                text_auto=".2s",
+            )
+            fig.update_layout(
+                yaxis={"categoryorder": "total ascending"},
+                margin=dict(t=50, l=10, r=10),
+            )
+            st.plotly_chart(fig, use_container_width=True)
 
 
 def render_charts(filtered: dict[str, pd.DataFrame]) -> None:
-    """Renderiza la zona de gráficos (placeholders enchufables)."""
+    """Renderiza la zona de gráficos."""
     st.subheader("Gráficos")
     left, right = st.columns(2)
 
