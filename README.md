@@ -159,7 +159,14 @@ It opens in the browser at `http://localhost:8501`. See [`dashboard/README.md`](
 
 ### Refresh the data
 
-Run `python main.py` again. The dashboard reads the new CSVs when you reload the page.
+Two options, both run the same ETL:
+
+- **From the terminal:** run `python main.py` again. The dashboard reads the new CSVs when you reload the page.
+- **From the dashboard:** click **Actualizar datos (ETL)** in the sidebar. It regenerates `output/*.csv`,
+  clears the cache and reloads the page. If MySQL is not running, it shows the error and keeps the previous data.
+
+The dashboard also has a **state summary table** (one row per customer state, with the KPIs) that you can
+sort and download as CSV. See [`dashboard/README.md`](dashboard/README.md).
 
 ## 🩺 Troubleshooting
 
@@ -211,7 +218,7 @@ flowchart LR
 | `src/olist_ETL.py` | The pipeline: `get_engine`, `read_query`, `extract`, `transform`, `validate_grain`, `validate_revenue`, `run_etl` |
 | `queries/*.sql` | One query per dataset. The header documents its grain, key and columns |
 | `scripts/load_data.py` | One-time setup: loads the Kaggle CSVs into MySQL |
-| `dashboard/app.py` | Reads `output/*.csv` and shows KPIs, charts and filters |
+| `dashboard/app.py` | Reads `output/*.csv` and shows KPIs, charts, filters and the state summary table; its "Actualizar datos (ETL)" button calls `run_etl()` |
 
 ### How the grain is validated on every run
 
