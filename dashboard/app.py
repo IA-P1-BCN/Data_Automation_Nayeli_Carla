@@ -1,5 +1,7 @@
 """Dashboard de Streamlit que lee los CSV generados en ``output/``."""
 
+from __future__ import annotations
+
 from pathlib import Path
 
 import pandas as pd
@@ -7,12 +9,212 @@ import streamlit as st
 
 OUTPUT_DIR = Path(__file__).resolve().parent.parent / "output"
 
+# Datasets esperados por el dashboard (nombre -> archivo CSV).
+DATASETS = {
+    "entregas_retrasos": "entregas_retrasos.csv",
+    "clientes_actividad": "clientes_actividad.csv",
+    "catalogo_productos": "catalogo_productos.csv",
+    "vendedores": "vendedores.csv",
+}
+
+# Columnas que representan año / estado en cada dataset.
+YEAR_COLUMNS = {
+    "entregas_retrasos": "year",
+    "clientes_actividad": "first_purchase_year",
+}
+STATE_COLUMNS = {
+    "entregas_retrasos": "customer_state",
+    "clientes_actividad": "customer_state",
+    "vendedores": "state",
+}
+
 
 @st.cache_data
 def load_csv(name: str) -> pd.DataFrame:
-    """Carga un CSV de ``output/`` con caché."""
-    # TODO: comprobar que el archivo existe.
-    return pd.read_csv(OUTPUT_DIR / name)
+    """Carga un CSV de ``output/`` con caché.
+
+    Lanza ``FileNotFoundError`` si el archivo no existe.
+    """
+    path = OUTPUT_DIR / name
+    if not path.exists():
+        raise FileNotFoundError(f"Missing output/{name}")
+    return pd.read_csv(path)
+
+
+def load_datasets() -> dict[str, pd.DataFrame]:
+    """Carga todos los datasets esperados.
+
+    Muestra un ``st.error`` por cada CSV faltante. Devuelve solo los que
+    se pudieron cargar.
+    """
+    datasets: dict[str, pd.DataFrame] = {}
+    for key, filename in DATASETS.items():
+        try:
+            datasets[key] = load_csv(filename)
+        except FileNotFoundError:
+            st.error(f"Missing `output/{filename}` — run `python main.py` first.")
+    return datasets
+
+
+def output_has_csv() -> bool:
+    """Indica si ``output/`` contiene algún CSV generado."""
+    return OUTPUT_DIR.exists() and any(OUTPUT_DIR.glob("*.csv"))
+
+
+def _series_as_int(series: pd.Series) -> pd.Series:
+    """Convierte una serie numérica a enteros ignorando nulos."""
+    return pd.to_numeric(series, errors="coerce").dropna().astype(int)
+
+
+def build_filters(datasets: dict[str, pd.DataFrame]) -> dict[str, list]:
+    """Muestra filtros de año y estado en la barra lateral.
+
+    Devuelve un dict con las listas seleccionadas (vacías = sin filtro).
+    Los filtros se calculan a partir de todos los datasets que tengan
+    esas columnas.
+    """
+    st.sidebar.header("Filtros")
+
+    years: set[int] = set()
+    for key, col in YEAR_COLUMNS.items():
+        df = datasets.get(key)
+        if df is not None and col in df.columns:
+            years.update(_series_as_int(df[col]).tolist())
+
+    states: set[str] = set()
+    for key, col in STATE_COLUMNS.items():
+        df = datasets.get(key)
+        if df is not None and col in df.columns:
+            states.update(
+                df[col].dropna().astype(str).str.strip().loc[lambda s: s != ""].tolist()
+            )
+
+    selected_years = st.sidebar.multiselect(
+        "Año",
+        options=sorted(years),
+        default=sorted(years),
+        help="Filtra los datasets que tienen columna de año.",
+    )
+    selected_states = st.sidebar.multiselect(
+        "Estado",
+        options=sorted(states),
+        default=sorted(states),
+        help="Filtra los datasets que tienen columna de estado.",
+    )
+
+    if st.sidebar.button("Limpiar filtros"):
+        st.session_state.clear()
+        st.rerun()
+
+    return {"years": selected_years, "states": selected_states}
+
+
+def apply_filters(
+    df: pd.DataFrame,
+    dataset_key: str,
+    filters: dict[str, list],
+) -> pd.DataFrame:
+    """Aplica los filtros activos al dataset si tiene las columnas.
+
+    Solo filtra cuando el usuario deseleccionó opciones (si seleccionó
+    todo, no recorta filas).
+    """
+    filtered = df
+
+    year_col = YEAR_COLUMNS.get(dataset_key)
+    selected_years = filters.get("years", [])
+    if year_col and year_col in filtered.columns and selected_years:
+        all_years = set(_series_as_int(df[year_col]).tolist())
+        if set(selected_years) != all_years:
+            year_values = pd.to_numeric(filtered[year_col], errors="coerce")
+            filtered = filtered[year_values.isin(selected_years)]
+
+    state_col = STATE_COLUMNS.get(dataset_key)
+    selected_states = filters.get("states", [])
+    if state_col and state_col in filtered.columns and selected_states:
+        all_states = set(df[state_col].dropna().astype(str).str.strip())
+        if set(selected_states) != all_states:
+            state_values = filtered[state_col].astype(str).str.strip()
+            filtered = filtered[state_values.isin(selected_states)]
+
+    return filtered
+
+
+def render_kpis(entregas: pd.DataFrame) -> None:
+    """Muestra los KPIs principales (definidos en US-01) con ``st.metric``.
+
+    KPIs calculados desde ``entregas_retrasos`` para que los filtros de
+    año y estado se apliquen de forma consistente.
+    """
+    revenue = pd.to_numeric(entregas.get("revenue"), errors="coerce").fillna(0).sum()
+    orders = len(entregas)
+    average_ticket = revenue / orders if orders else 0.0
+
+    delivered = pd.to_numeric(entregas.get("is_late"), errors="coerce").dropna()
+    late_pct = delivered.mean() * 100 if not delivered.empty else 0.0
+
+    review = pd.to_numeric(entregas.get("review_score"), errors="coerce").dropna()
+    avg_review = review.mean() if not review.empty else 0.0
+
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric("Ingresos totales", f"R$ {revenue:,.2f}")
+    c2.metric("Nº de pedidos", f"{orders:,}")
+    c3.metric("Ticket medio", f"R$ {average_ticket:,.2f}")
+    c4.metric("% entregas con retraso", f"{late_pct:.2f}%")
+    c5.metric("Nota media de reseña", f"{avg_review:.2f} / 5")
+
+
+# ---------------------------------------------------------------------------
+# Funciones de gráficos (placeholders para US-07 / US-08).
+# Cada gráfica vive en su propia función para que las stories siguientes
+# puedan reemplazarla sin tocar el resto del dashboard.
+# ---------------------------------------------------------------------------
+
+
+def chart_time_trend(df: pd.DataFrame) -> None:
+    """US-07: tendencia temporal (ingresos/pedidos por mes)."""
+    st.info("Gráfico de tendencia temporal (US-07) — pendiente de implementar.")
+
+
+def chart_customer_behavior(df: pd.DataFrame) -> None:
+    """US-07: comportamiento de clientes."""
+    st.info("Gráfico de comportamiento de clientes (US-07) — pendiente de implementar.")
+
+
+def chart_revenue_by_state(df: pd.DataFrame) -> None:
+    """US-08: ingresos por estado."""
+    st.info("Gráfico de ingresos por estado (US-08) — pendiente de implementar.")
+
+
+def chart_top_sellers_categories(
+    vendedores: pd.DataFrame,
+    catalogo: pd.DataFrame,
+) -> None:
+    """US-08: top vendedores y categorías."""
+    st.info("Gráfico de top vendedores/categorías (US-08) — pendiente de implementar.")
+
+
+def render_charts(filtered: dict[str, pd.DataFrame]) -> None:
+    """Renderiza la zona de gráficos (placeholders enchufables)."""
+    st.subheader("Gráficos")
+    left, right = st.columns(2)
+
+    with left:
+        st.markdown("#### Tendencia temporal")
+        chart_time_trend(filtered.get("entregas_retrasos", pd.DataFrame()))
+
+        st.markdown("#### Comportamiento de clientes")
+        chart_customer_behavior(filtered.get("clientes_actividad", pd.DataFrame()))
+
+    with right:
+        st.markdown("#### Ingresos por estado")
+        chart_revenue_by_state(filtered.get("entregas_retrasos", pd.DataFrame()))
+
+        st.markdown("#### Top vendedores y categorías")
+        chart_top_sellers_categories(
+            filtered.get("vendedores", pd.DataFrame()),
+            filtered.get("catalogo_productos", pd.DataFrame()),
+        )
 
 
 def main() -> None:
@@ -21,8 +223,39 @@ def main() -> None:
     st.title("📊 Dashboard Olist")
     st.caption("Análisis de pedidos, clientes, vendedores y entregas.")
 
-    # TODO: cargar los datasets, mostrar KPIs, filtros y gráficos.
-    st.info("Dashboard en construcción.")
+    if not output_has_csv():
+        st.warning(
+            "La carpeta `output/` está vacía o no contiene CSVs. "
+            "Ejecuta `python main.py` para generar los datasets."
+        )
+        st.stop()
+
+    datasets = load_datasets()
+    if not datasets:
+        st.warning(
+            "No se pudo cargar ningún dataset. Ejecuta `python main.py` primero."
+        )
+        st.stop()
+
+    filters = build_filters(datasets)
+    filtered = {
+        key: apply_filters(df, key, filters) for key, df in datasets.items()
+    }
+
+    st.subheader("KPIs principales")
+    entregas = filtered.get("entregas_retrasos")
+    if entregas is None:
+        st.error(
+            "No se pudo cargar `output/entregas_retrasos.csv`. "
+            "Los KPIs dependen de este dataset (US-01)."
+        )
+    else:
+        render_kpis(entregas)
+        st.caption(
+            f"Mostrando {len(entregas):,} pedidos tras aplicar filtros."
+        )
+
+    render_charts(filtered)
 
 
 if __name__ == "__main__":
