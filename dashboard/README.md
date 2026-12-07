@@ -21,8 +21,8 @@ El dashboard lee estos archivos (generados por `python main.py`):
 
 | Archivo | Grano (1 fila = …) | Se usa para |
 |---|---|---|
-| `output/entregas_retrasos.csv` | un pedido (`order_id`) | KPIs, filtro año/estado, ingresos por estado |
-| `output/clientes_actividad.csv` | un cliente real (`customer_unique_id`) | filtro año/estado (comportamiento de clientes, US-07) |
+| `output/entregas_retrasos.csv` | un pedido (`order_id`) | KPIs, filtro año/estado, tendencia temporal, ingresos por estado |
+| `output/clientes_actividad.csv` | un cliente real (`customer_unique_id`) | comportamiento de clientes, filtro año/estado |
 | `output/catalogo_productos.csv` | un producto (`product_id`) | top categorías por ingresos |
 | `output/vendedores.csv` | un vendedor (`seller_id`) | top vendedores por ingresos, filtro estado |
 
@@ -61,8 +61,8 @@ Se muestran arriba con `st.metric` y se calculan sobre `entregas_retrasos` **ya 
 | **Ingresos por estado** (US-08) | Barras con la suma de ingresos por estado, ordenado de mayor a menor | `entregas_retrasos`: `customer_state`, `revenue` | Sí (año, estado) |
 | **Top 10 categorías por ingresos** (US-08) | Barras horizontales con las 10 categorías con más ingresos (nombre en inglés) | `catalogo_productos`: `category`, `revenue` | No (dataset sin año/estado) |
 | **Top 10 vendedores por ingresos** (US-08) | Barras horizontales con los 10 vendedores con más ingresos | `vendedores`: `seller_id`, `revenue` | Sí (estado del vendedor) |
-| **Tendencia temporal** (US-07) | *Pendiente de implementar* | `entregas_retrasos` | — |
-| **Comportamiento de clientes** (US-07) | *Pendiente de implementar* | `clientes_actividad` | — |
+| **Tendencia temporal** (US-07) | Barras de ingresos y línea de pedidos por mes, con el mes pico anotado; los meses incompletos de los bordes del dataset se excluyen y se listan en una nota | `entregas_retrasos`: `year`, `month`, `order_id`, `revenue` | Sí (año, estado) |
+| **Comportamiento de clientes** (US-07) | Barras agrupadas con el % de clientes y el % de ingresos según compras por cliente (1, 2 y 3+); debajo se resume cuánto pesan los clientes que repiten | `clientes_actividad`: `customer_unique_id`, `orders`, `revenue` | Sí (año de la primera compra, estado) |
 
 ## Captura
 
@@ -92,4 +92,5 @@ streamlit run dashboard/app.py
 Resultado esperado:
 - `python main.py` termina con `=== 8 comprobaciones OK ===` y escribe los 4 CSV en `output/`.
 - `streamlit run dashboard/app.py` abre `http://localhost:8501`, muestra los 5 KPIs y los
-  gráficos, y los filtros de año/estado recalculan KPIs y gráficos.
+  4 gráficos (tendencia temporal, comportamiento de clientes, ingresos por estado y top
+  vendedores/categorías), y los filtros de año/estado recalculan KPIs y gráficos.
