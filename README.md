@@ -282,7 +282,7 @@ All KPIs come from `entregas_retrasos`, so the year and state filters apply to a
 | Axis | Chart | Source dataset |
 | :--- | :--- | :--- |
 | Time | Revenue by month | `entregas_retrasos` |
-| Geography | Revenue by customer state | `entregas_retrasos` |
+| Geography | Revenue by customer state: bar chart and Brazil choropleth map | `entregas_retrasos` |
 | Categories | Top 10 categories by revenue | `catalogo_productos` |
 | Sellers | Top sellers: revenue vs average review score | `vendedores` |
 

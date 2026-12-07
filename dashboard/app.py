@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -13,6 +14,9 @@ from plotly.subplots import make_subplots
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 OUTPUT_DIR = PROJECT_ROOT / "output"
+
+# US-12: límites de las 27 unidades federativas de Brasil (GeoJSON del IBGE).
+BRAZIL_GEOJSON_PATH = Path(__file__).resolve().parent / "brazil_states.geojson"
 
 # US-11: `streamlit run dashboard/app.py` solo ve la carpeta dashboard/.
 # Añadimos la raíz del proyecto para poder importar `src` (el ETL).
@@ -381,33 +385,98 @@ def chart_customer_behavior(df: pd.DataFrame) -> None:
     )
 
 
-def chart_revenue_by_state(df: pd.DataFrame) -> None:
-    """US-08: ingresos por estado (barras, ordenado desc)."""
+def build_revenue_by_state(df: pd.DataFrame) -> pd.DataFrame:
+    """Agrega ingresos y pedidos por estado de cliente.
+
+    Devuelve una fila por UF (``state``, ``revenue``, ``orders``) ordenada de
+    mayor a menor ingreso. Si faltan columnas o no hay datos, devuelve un
+    DataFrame vacío.
+    """
     required = {"customer_state", "revenue"}
     if df.empty or not required.issubset(df.columns):
-        st.info("No hay datos de estado/ingresos para mostrar.")
-        return
+        return pd.DataFrame()
 
     data = df[["customer_state", "revenue"]].copy()
     data["customer_state"] = data["customer_state"].astype(str).str.strip()
     data["revenue"] = pd.to_numeric(data["revenue"], errors="coerce").fillna(0)
     data = data[data["customer_state"] != ""]
 
-    grouped = (
-        data.groupby("customer_state", as_index=False)["revenue"]
-        .sum()
-        .sort_values("revenue", ascending=False)
+    return (
+        data.groupby("customer_state", as_index=False)
+        .agg(revenue=("revenue", "sum"), orders=("revenue", "size"))
+        .rename(columns={"customer_state": "state"})
+        .sort_values("revenue", ascending=False, ignore_index=True)
     )
 
+
+def load_brazil_geojson() -> dict:
+    """Carga los límites de los estados de Brasil incluidos en el repo."""
+    with BRAZIL_GEOJSON_PATH.open(encoding="utf-8") as file:
+        return json.load(file)
+
+
+def chart_revenue_map(df: pd.DataFrame) -> None:
+    """US-12: mapa coroplético de ingresos por estado de Brasil."""
+    grouped = build_revenue_by_state(df)
+    if grouped.empty:
+        st.info("No hay datos de estado/ingresos para el mapa con estos filtros.")
+        return
+
+    try:
+        geojson = load_brazil_geojson()
+    except (OSError, json.JSONDecodeError) as exc:
+        st.error(f"No se pudo cargar el mapa de Brasil: {exc}")
+        return
+
+    state_names = {
+        feature["properties"]["sigla"]: feature["properties"]["name"]
+        for feature in geojson["features"]
+    }
+    grouped = grouped.assign(
+        state_name=grouped["state"].map(state_names).fillna(grouped["state"])
+    )
+
+    fig = px.choropleth(
+        grouped,
+        geojson=geojson,
+        locations="state",
+        featureidkey="properties.sigla",
+        color="revenue",
+        hover_name="state_name",
+        custom_data=["state", "orders"],
+        color_continuous_scale="Blues",
+        labels={"revenue": "Ingresos (R$)"},
+        title="Ingresos por estado",
+    )
+    fig.update_traces(
+        hovertemplate=(
+            "<b>%{hovertext} (%{customdata[0]})</b><br>"
+            "Ingresos: R$ %{z:,.2f}<br>"
+            "Pedidos: %{customdata[1]:,}"
+            "<extra></extra>"
+        )
+    )
+    fig.update_geos(fitbounds="locations", visible=False)
+    fig.update_layout(
+        height=540,
+        margin=dict(t=50, l=0, r=0, b=0),
+        coloraxis_colorbar=dict(title="Ingresos (R$)", tickformat=".2s"),
+    )
+    st.plotly_chart(fig, width="stretch")
+
+
+def chart_revenue_by_state(df: pd.DataFrame) -> None:
+    """US-08: ingresos por estado (barras, ordenado desc)."""
+    grouped = build_revenue_by_state(df)
     if grouped.empty:
         st.info("No hay datos para los filtros seleccionados.")
         return
 
     fig = px.bar(
         grouped,
-        x="customer_state",
+        x="state",
         y="revenue",
-        labels={"customer_state": "Estado", "revenue": "Ingresos (R$)"},
+        labels={"state": "Estado", "revenue": "Ingresos (R$)"},
         title="Ingresos por estado",
         text_auto=".2s",
     )
@@ -556,6 +625,10 @@ def render_summary_table(df: pd.DataFrame) -> None:
 def render_charts(filtered: dict[str, pd.DataFrame]) -> None:
     """Renderiza la zona de gráficos."""
     st.subheader("Gráficos")
+
+    st.markdown("#### Distribución geográfica de ingresos")
+    chart_revenue_map(filtered.get("entregas_retrasos", pd.DataFrame()))
+
     left, right = st.columns(2)
 
     with left:

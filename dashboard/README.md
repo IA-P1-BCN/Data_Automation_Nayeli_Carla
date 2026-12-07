@@ -33,7 +33,7 @@ El dashboard lee estos archivos (generados por `python main.py`):
 
 | Archivo | Grano (1 fila = …) | Se usa para |
 |---|---|---|
-| `output/entregas_retrasos.csv` | un pedido (`order_id`) | KPIs, filtro año/estado, tendencia temporal, ingresos por estado |
+| `output/entregas_retrasos.csv` | un pedido (`order_id`) | KPIs, filtro año/estado, tendencia temporal, mapa de Brasil e ingresos por estado |
 | `output/clientes_actividad.csv` | un cliente real (`customer_unique_id`) | comportamiento de clientes, filtro año/estado |
 | `output/catalogo_productos.csv` | un producto (`product_id`) | top categorías por ingresos |
 | `output/vendedores.csv` | un vendedor (`seller_id`) | top vendedores por ingresos, filtro estado |
@@ -70,6 +70,7 @@ Se muestran arriba con `st.metric` y se calculan sobre `entregas_retrasos` **ya 
 
 | Gráfico | Qué muestra | Dataset / columnas | Reacciona a filtros |
 |---|---|---|---|
+| **Mapa de Brasil** (US-12) | Coroplético con ingresos por estado; el color indica ingresos y el tooltip muestra estado, ingresos y pedidos | `entregas_retrasos`: `customer_state`, `revenue`; límites en `dashboard/brazil_states.geojson` | Sí (año, estado) |
 | **Ingresos por estado** (US-08) | Barras con la suma de ingresos por estado, ordenado de mayor a menor | `entregas_retrasos`: `customer_state`, `revenue` | Sí (año, estado) |
 | **Top 10 categorías por ingresos** (US-08) | Barras horizontales con las 10 categorías con más ingresos (nombre en inglés) | `catalogo_productos`: `category`, `revenue` | No (dataset sin año/estado) |
 | **Top 10 vendedores por ingresos** (US-08) | Barras horizontales con los 10 vendedores con más ingresos | `vendedores`: `seller_id`, `revenue` | Sí (estado del vendedor) |
@@ -121,7 +122,10 @@ streamlit run dashboard/app.py
 Resultado esperado:
 - `python main.py` termina con `=== 8 comprobaciones OK ===` y escribe los 4 CSV en `output/`.
 - `streamlit run dashboard/app.py` abre `http://localhost:8501`, muestra los 5 KPIs y los
-  4 gráficos (tendencia temporal, comportamiento de clientes, ingresos por estado y top
-  vendedores/categorías) y la tabla resumen por estado (27 filas), y los filtros de año/estado
-  recalculan KPIs, gráficos y tabla.
+  5 gráficos (mapa de Brasil, tendencia temporal, comportamiento de clientes, ingresos por
+  estado y top vendedores/categorías) y la tabla resumen por estado (27 filas), y los filtros
+  de año/estado recalculan KPIs, gráficos y tabla.
 - Con MySQL en marcha, **Actualizar datos (ETL)** muestra *"Datos actualizados desde MySQL."*
+
+> Los límites de los estados del mapa proceden de las malhas territoriales del IBGE
+> (calidad mínima) y se guardan en `dashboard/brazil_states.geojson`.
