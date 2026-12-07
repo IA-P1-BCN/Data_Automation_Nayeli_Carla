@@ -70,7 +70,7 @@ Se muestran arriba con `st.metric` y se calculan sobre `entregas_retrasos` **ya 
 
 | Gráfico | Qué muestra | Dataset / columnas | Reacciona a filtros |
 |---|---|---|---|
-| **Mapa de Brasil** (US-12) | Coroplético con ingresos por estado; el color indica ingresos y el tooltip muestra estado, ingresos y pedidos | `entregas_retrasos`: `customer_state`, `revenue`; límites en `dashboard/brazil_states.geojson` | Sí (año, estado) |
+| **Mapa de Brasil** (US-12) | Coroplético con ingresos por estado; color logarítmico (los ingresos están concentrados en SP) y bordes blancos para distinguir las UF; el tooltip muestra estado, ingresos y pedidos | `entregas_retrasos`: `customer_state`, `revenue`; límites en `dashboard/brazil_states.geojson` | Sí (año, estado) |
 | **Ingresos por estado** (US-08) | Barras con la suma de ingresos por estado, ordenado de mayor a menor | `entregas_retrasos`: `customer_state`, `revenue` | Sí (año, estado) |
 | **Top 10 categorías por ingresos** (US-08) | Barras horizontales con las 10 categorías con más ingresos (nombre en inglés) | `catalogo_productos`: `category`, `revenue` | No (dataset sin año/estado) |
 | **Top 10 vendedores por ingresos** (US-08) | Barras horizontales con los 10 vendedores con más ingresos | `vendedores`: `seller_id`, `revenue` | Sí (estado del vendedor) |

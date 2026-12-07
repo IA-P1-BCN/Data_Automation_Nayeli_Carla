@@ -6,6 +6,7 @@ import json
 import sys
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
@@ -433,7 +434,11 @@ def chart_revenue_map(df: pd.DataFrame) -> None:
         for feature in geojson["features"]
     }
     grouped = grouped.assign(
-        state_name=grouped["state"].map(state_names).fillna(grouped["state"])
+        state_name=grouped["state"].map(state_names).fillna(grouped["state"]),
+        # Los ingresos están muy concentrados en SP: con escala lineal el
+        # resto de estados queda casi blanco. El color usa log10(revenue)
+        # para que todos sean visibles; el tooltip muestra el valor real.
+        revenue_log=np.log10(grouped["revenue"].clip(lower=1)),
     )
 
     fig = px.choropleth(
@@ -441,28 +446,38 @@ def chart_revenue_map(df: pd.DataFrame) -> None:
         geojson=geojson,
         locations="state",
         featureidkey="properties.sigla",
-        color="revenue",
+        color="revenue_log",
         hover_name="state_name",
-        custom_data=["state", "orders"],
-        color_continuous_scale="Blues",
-        labels={"revenue": "Ingresos (R$)"},
+        custom_data=["state", "revenue", "orders"],
+        color_continuous_scale="YlGnBu",
+        labels={"revenue_log": "Ingresos (R$)"},
         title="Ingresos por estado",
     )
     fig.update_traces(
+        marker_line_color="white",
+        marker_line_width=0.6,
         hovertemplate=(
             "<b>%{hovertext} (%{customdata[0]})</b><br>"
-            "Ingresos: R$ %{z:,.2f}<br>"
-            "Pedidos: %{customdata[1]:,}"
+            "Ingresos: R$ %{customdata[1]:,.2f}<br>"
+            "Pedidos: %{customdata[2]:,}"
             "<extra></extra>"
-        )
+        ),
     )
     fig.update_geos(fitbounds="locations", visible=False)
     fig.update_layout(
         height=540,
         margin=dict(t=50, l=0, r=0, b=0),
-        coloraxis_colorbar=dict(title="Ingresos (R$)", tickformat=".2s"),
+        coloraxis_colorbar=dict(
+            title="Ingresos (R$)",
+            tickvals=[4, 5, 6, 6.7],
+            ticktext=["10 mil", "100 mil", "1 M", "5 M"],
+        ),
     )
     st.plotly_chart(fig, width="stretch")
+    st.caption(
+        "Escala de color logarítmica: los ingresos están muy concentrados en "
+        "pocos estados y así se distinguen todos."
+    )
 
 
 def chart_revenue_by_state(df: pd.DataFrame) -> None:
