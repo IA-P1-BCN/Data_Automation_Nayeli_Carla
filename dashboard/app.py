@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pandas as pd
@@ -10,7 +11,13 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-OUTPUT_DIR = Path(__file__).resolve().parent.parent / "output"
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+OUTPUT_DIR = PROJECT_ROOT / "output"
+
+# US-11: `streamlit run dashboard/app.py` solo ve la carpeta dashboard/.
+# Añadimos la raíz del proyecto para poder importar `src` (el ETL).
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 # Datasets esperados por el dashboard (nombre -> archivo CSV).
 DATASETS = {
@@ -477,6 +484,75 @@ def chart_top_sellers_categories(
             st.plotly_chart(fig, use_container_width=True)
 
 
+# ---------------------------------------------------------------------------
+# US-11: tabla resumen por estado con descarga CSV.
+# ---------------------------------------------------------------------------
+
+
+def build_state_summary(df: pd.DataFrame) -> pd.DataFrame:
+    """Resume ``entregas_retrasos`` por estado con los mismos KPIs de US-01.
+
+    Una fila por estado. Las columnas quedan numéricas para que la tabla
+    se pueda ordenar bien al hacer clic en la cabecera.
+    """
+    needed = {"customer_state", "revenue", "is_late", "review_score"}
+    if df.empty or not needed.issubset(df.columns):
+        return pd.DataFrame()
+
+    data = df.assign(
+        revenue=pd.to_numeric(df["revenue"], errors="coerce").fillna(0),
+        is_late=pd.to_numeric(df["is_late"], errors="coerce"),
+        review_score=pd.to_numeric(df["review_score"], errors="coerce"),
+    )
+    summary = (
+        data.groupby("customer_state")
+        .agg(
+            orders=("revenue", "size"),
+            revenue=("revenue", "sum"),
+            # mean() ignora los nulos: pedidos no entregados / sin reseña.
+            late_pct=("is_late", "mean"),
+            avg_review=("review_score", "mean"),
+        )
+        .reset_index()
+    )
+    summary["average_ticket"] = summary["revenue"] / summary["orders"]
+    summary["late_pct"] = summary["late_pct"] * 100
+    summary = summary.rename(columns={"customer_state": "state"})
+
+    columns = ["state", "orders", "revenue", "average_ticket", "late_pct", "avg_review"]
+    return summary[columns].sort_values("revenue", ascending=False, ignore_index=True)
+
+
+def render_summary_table(df: pd.DataFrame) -> None:
+    """Muestra la tabla resumen por estado y el botón para descargarla."""
+    summary = build_state_summary(df)
+    if summary.empty:
+        st.info("No hay datos para la tabla resumen con los filtros seleccionados.")
+        return
+
+    st.dataframe(
+        summary,
+        hide_index=True,
+        column_config={
+            "state": st.column_config.TextColumn("Estado"),
+            "orders": st.column_config.NumberColumn("Pedidos", format="%d"),
+            "revenue": st.column_config.NumberColumn("Ingresos (R$)", format="%.2f"),
+            "average_ticket": st.column_config.NumberColumn(
+                "Ticket medio (R$)", format="%.2f"
+            ),
+            "late_pct": st.column_config.NumberColumn("% con retraso", format="%.2f%%"),
+            "avg_review": st.column_config.NumberColumn("Nota media", format="%.2f"),
+        },
+    )
+    st.caption("Haz clic en una cabecera para ordenar. Respeta los filtros de la barra lateral.")
+    st.download_button(
+        "Descargar CSV",
+        data=summary.round(2).to_csv(index=False).encode("utf-8"),
+        file_name="olist_resumen_por_estado.csv",
+        mime="text/csv",
+    )
+
+
 def render_charts(filtered: dict[str, pd.DataFrame]) -> None:
     """Renderiza la zona de gráficos."""
     st.subheader("Gráficos")
@@ -500,16 +576,60 @@ def render_charts(filtered: dict[str, pd.DataFrame]) -> None:
         )
 
 
+# ---------------------------------------------------------------------------
+# US-11: botón para volver a ejecutar el ETL desde el dashboard.
+# ---------------------------------------------------------------------------
+
+
+def render_etl_button() -> None:
+    """Botón en la barra lateral que regenera los CSV de ``output/``.
+
+    Si el ETL va bien, borra la caché y recarga la página para leer los
+    CSV nuevos. Si falla (por ejemplo, MySQL apagado), muestra el error
+    sin romper el dashboard: los CSV anteriores siguen ahí.
+    """
+    st.sidebar.header("Datos")
+
+    # Tras st.rerun() se pierde lo mostrado antes, así que guardamos
+    # el aviso de éxito en session_state y lo enseñamos en la nueva carga.
+    if st.session_state.pop("etl_success", False):
+        st.sidebar.success("Datos actualizados desde MySQL.")
+
+    if not st.sidebar.button("Actualizar datos (ETL)"):
+        return
+
+    # Import aquí: solo hace falta (y solo conecta a MySQL) al pulsar.
+    from src.olist_ETL import run_etl
+
+    try:
+        with st.spinner("Ejecutando el ETL... puede tardar un minuto."):
+            run_etl()
+    except Exception as exc:  # noqa: BLE001 - cualquier fallo se muestra al usuario
+        st.sidebar.error(
+            f"No se pudo actualizar: {exc}\n\n"
+            "Comprueba que MySQL está en marcha. Se siguen mostrando los datos anteriores."
+        )
+        return
+
+    st.cache_data.clear()
+    st.session_state["etl_success"] = True
+    st.rerun()
+
+
 def main() -> None:
     """Punto de entrada del dashboard."""
     st.set_page_config(page_title="Dashboard Olist", layout="wide")
     st.title("📊 Dashboard Olist")
     st.caption("Análisis de pedidos, clientes, vendedores y entregas.")
 
+    # Antes de comprobar output/: si está vacío, el botón permite generarlo.
+    render_etl_button()
+
     if not output_has_csv():
         st.warning(
             "La carpeta `output/` está vacía o no contiene CSVs. "
-            "Ejecuta `python main.py` para generar los datasets."
+            "Ejecuta `python main.py` o pulsa **Actualizar datos (ETL)** "
+            "en la barra lateral para generar los datasets."
         )
         st.stop()
 
@@ -539,6 +659,9 @@ def main() -> None:
         )
 
     render_charts(filtered)
+
+    st.subheader("Resumen por estado")
+    render_summary_table(filtered.get("entregas_retrasos", pd.DataFrame()))
 
 
 if __name__ == "__main__":
