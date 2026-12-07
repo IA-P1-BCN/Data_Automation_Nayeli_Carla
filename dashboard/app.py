@@ -460,6 +460,75 @@ def chart_top_sellers_categories(
             st.plotly_chart(fig, use_container_width=True)
 
 
+# ---------------------------------------------------------------------------
+# US-11: tabla resumen por estado con descarga CSV.
+# ---------------------------------------------------------------------------
+
+
+def build_state_summary(df: pd.DataFrame) -> pd.DataFrame:
+    """Resume ``entregas_retrasos`` por estado con los mismos KPIs de US-01.
+
+    Una fila por estado. Las columnas quedan numéricas para que la tabla
+    se pueda ordenar bien al hacer clic en la cabecera.
+    """
+    needed = {"customer_state", "revenue", "is_late", "review_score"}
+    if df.empty or not needed.issubset(df.columns):
+        return pd.DataFrame()
+
+    data = df.assign(
+        revenue=pd.to_numeric(df["revenue"], errors="coerce").fillna(0),
+        is_late=pd.to_numeric(df["is_late"], errors="coerce"),
+        review_score=pd.to_numeric(df["review_score"], errors="coerce"),
+    )
+    summary = (
+        data.groupby("customer_state")
+        .agg(
+            orders=("revenue", "size"),
+            revenue=("revenue", "sum"),
+            # mean() ignora los nulos: pedidos no entregados / sin reseña.
+            late_pct=("is_late", "mean"),
+            avg_review=("review_score", "mean"),
+        )
+        .reset_index()
+    )
+    summary["average_ticket"] = summary["revenue"] / summary["orders"]
+    summary["late_pct"] = summary["late_pct"] * 100
+    summary = summary.rename(columns={"customer_state": "state"})
+
+    columns = ["state", "orders", "revenue", "average_ticket", "late_pct", "avg_review"]
+    return summary[columns].sort_values("revenue", ascending=False, ignore_index=True)
+
+
+def render_summary_table(df: pd.DataFrame) -> None:
+    """Muestra la tabla resumen por estado y el botón para descargarla."""
+    summary = build_state_summary(df)
+    if summary.empty:
+        st.info("No hay datos para la tabla resumen con los filtros seleccionados.")
+        return
+
+    st.dataframe(
+        summary,
+        hide_index=True,
+        column_config={
+            "state": st.column_config.TextColumn("Estado"),
+            "orders": st.column_config.NumberColumn("Pedidos", format="%d"),
+            "revenue": st.column_config.NumberColumn("Ingresos (R$)", format="%.2f"),
+            "average_ticket": st.column_config.NumberColumn(
+                "Ticket medio (R$)", format="%.2f"
+            ),
+            "late_pct": st.column_config.NumberColumn("% con retraso", format="%.2f%%"),
+            "avg_review": st.column_config.NumberColumn("Nota media", format="%.2f"),
+        },
+    )
+    st.caption("Haz clic en una cabecera para ordenar. Respeta los filtros de la barra lateral.")
+    st.download_button(
+        "Descargar CSV",
+        data=summary.round(2).to_csv(index=False).encode("utf-8"),
+        file_name="olist_resumen_por_estado.csv",
+        mime="text/csv",
+    )
+
+
 def render_charts(filtered: dict[str, pd.DataFrame]) -> None:
     """Renderiza la zona de gráficos."""
     st.subheader("Gráficos")
@@ -522,6 +591,9 @@ def main() -> None:
         )
 
     render_charts(filtered)
+
+    st.subheader("Resumen por estado")
+    render_summary_table(filtered.get("entregas_retrasos", pd.DataFrame()))
 
 
 if __name__ == "__main__":
