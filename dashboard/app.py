@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import logging
+import re
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -11,6 +14,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
+from plotly import colors as plotly_colors
 from plotly.subplots import make_subplots
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -18,6 +22,9 @@ OUTPUT_DIR = PROJECT_ROOT / "output"
 
 # US-12: límites de las 27 unidades federativas de Brasil (GeoJSON del IBGE).
 BRAZIL_GEOJSON_PATH = Path(__file__).resolve().parent / "brazil_states.geojson"
+
+# US-12 (diagnóstico): log temporal para entender cómo se pinta el mapa.
+MAP_DEBUG_LOG = Path(tempfile.gettempdir()) / "olist_map_debug.log"
 
 # US-11: `streamlit run dashboard/app.py` solo ve la carpeta dashboard/.
 # Añadimos la raíz del proyecto para poder importar `src` (el ETL).
@@ -416,6 +423,118 @@ def load_brazil_geojson() -> dict:
         return json.load(file)
 
 
+def _map_logger() -> logging.Logger:
+    """Logger a fichero temporal para diagnosticar el render del mapa."""
+    logger = logging.getLogger("olist.map")
+    if not logger.handlers:
+        logger.setLevel(logging.INFO)
+        handler = logging.FileHandler(MAP_DEBUG_LOG, encoding="utf-8")
+        handler.setFormatter(
+            logging.Formatter("%(asctime)s | %(levelname)s | %(message)s")
+        )
+        logger.addHandler(handler)
+    return logger
+
+
+def _map_diagnostics(
+    grouped: pd.DataFrame,
+    geojson: dict,
+    fig: go.Figure,
+) -> tuple[pd.DataFrame, list[str]]:
+    """Calcula qué color recibe cada estado y lo registra en el log.
+
+    Sirve para comprobar si el mapa "se ve en blanco" porque muchos estados
+    caen en el extremo casi blanco de la escala de color. Devuelve la tabla
+    de diagnóstico y la lista de estados con color casi blanco.
+    """
+    logger = _map_logger()
+    siglas = [feature["properties"]["sigla"] for feature in geojson["features"]]
+    locations = list(fig.data[0].locations)
+    z = np.asarray(fig.data[0].z, dtype=float)
+
+    z_min = float(np.nanmin(z)) if z.size else 0.0
+    z_max = float(np.nanmax(z)) if z.size else 0.0
+    if z_max > z_min:
+        normalized = (z - z_min) / (z_max - z_min)
+    else:
+        normalized = np.zeros_like(z)
+
+    scale = "YlGnBu"
+    colors = plotly_colors.sample_colorscale(scale, normalized.tolist(), colortype="rgb")
+    rows = []
+    for state, revenue, orders, z_value, color in zip(
+        locations,
+        grouped["revenue"],
+        grouped["orders"],
+        z,
+        colors,
+    ):
+        rgb = [int(value) for value in re.findall(r"\d+", color)[:3]]
+        luminance = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]
+        rows.append(
+            {
+                "estado": state,
+                "ingresos": f"R$ {float(revenue):,.2f}",
+                "pedidos": int(orders),
+                "z_log10": round(float(z_value), 3),
+                "color_rgb": color,
+                "luminancia": round(luminance, 1),
+                "visible_sobre_blanco": luminance <= 235,
+            }
+        )
+
+    diagnostics = pd.DataFrame(rows)
+    near_white = diagnostics.loc[
+        ~diagnostics["visible_sobre_blanco"], "estado"
+    ].tolist()
+    missing_geometry = sorted(set(locations) - set(siglas))
+    missing_data = sorted(set(siglas) - set(locations))
+
+    logger.info("=== DIAGNÓSTICO DEL MAPA ===")
+    logger.info(
+        "GeoJSON: %d features | siglas=%s",
+        len(siglas),
+        ",".join(siglas),
+    )
+    logger.info(
+        "Datos: %d estados con ingresos | sin geometría en el GeoJSON: %s",
+        len(grouped),
+        missing_geometry or "ninguno",
+    )
+    logger.info(
+        "GeoJSON sin datos: %s", missing_data or "ninguno"
+    )
+    logger.info(
+        "Ingresos: min=%.2f max=%.2f suma=%.2f",
+        float(grouped["revenue"].min()),
+        float(grouped["revenue"].max()),
+        float(grouped["revenue"].sum()),
+    )
+    logger.info(
+        "Color = log10(ingresos): min=%.3f max=%.3f | escala=%s",
+        z_min,
+        z_max,
+        scale,
+    )
+    logger.info(
+        "Colores casi blancos (luminancia>235): %d/%d -> %s",
+        len(near_white),
+        len(locations),
+        near_white or "ninguno",
+    )
+    logger.info(
+        "geo: projection=%s fitbounds=%s height=%s | colorbar=%s",
+        fig.layout.geo.projection.type,
+        fig.layout.geo.fitbounds,
+        fig.layout.height,
+        fig.layout.coloraxis.colorbar.ticktext,
+    )
+    logger.info(
+        "Fichero de log: %s", MAP_DEBUG_LOG
+    )
+    return diagnostics, near_white
+
+
 def chart_revenue_map(df: pd.DataFrame) -> None:
     """US-12: mapa coroplético de ingresos por estado de Brasil."""
     grouped = build_revenue_by_state(df)
@@ -454,7 +573,9 @@ def chart_revenue_map(df: pd.DataFrame) -> None:
         title="Ingresos por estado",
     )
     fig.update_traces(
-        marker_line_color="white",
+        # Gris oscuro: en tema Streamlit los bordes blancos se pierden
+        # sobre estados claros de la escala YlGnBu.
+        marker_line_color="#334155",
         marker_line_width=0.6,
         hovertemplate=(
             "<b>%{hovertext} (%{customdata[0]})</b><br>"
@@ -463,9 +584,17 @@ def chart_revenue_map(df: pd.DataFrame) -> None:
             "<extra></extra>"
         ),
     )
-    fig.update_geos(fitbounds="locations", visible=False)
+    # Encuadre por geometrías del GeoJSON (no por códigos UF, que chocan
+    # con ISO de países). Mercator mantiene la forma real de Brasil.
+    fig.update_geos(
+        fitbounds="geojson",
+        visible=False,
+        showframe=False,
+        bgcolor="rgba(0,0,0,0)",
+        projection_type="mercator",
+    )
     fig.update_layout(
-        height=540,
+        height=760,
         margin=dict(t=50, l=0, r=0, b=0),
         coloraxis_colorbar=dict(
             title="Ingresos (R$)",
@@ -473,11 +602,26 @@ def chart_revenue_map(df: pd.DataFrame) -> None:
             ticktext=["10 mil", "100 mil", "1 M", "5 M"],
         ),
     )
+    diagnostics, near_white = _map_diagnostics(grouped, geojson, fig)
+
     st.plotly_chart(fig, width="stretch")
     st.caption(
         "Escala de color logarítmica: los ingresos están muy concentrados en "
         "pocos estados y así se distinguen todos."
     )
+
+    # US-12 (diagnóstico temporal): si el mapa se ve blanco, aquí se ve por qué.
+    with st.expander("🐞 Diagnóstico del mapa (temporal)"):
+        st.write(
+            f"- GeoJSON: **{len(geojson['features'])}** estados\n"
+            f"- Estados con datos: **{len(grouped)}**\n"
+            f"- Escala de color: **YlGnBu** sobre `log10(ingresos)`\n"
+            f"- Estados con color casi blanco (no se distinguen del fondo): "
+            f"**{len(near_white)}/{len(diagnostics)}**"
+            + (f" → `{', '.join(near_white)}`" if near_white else "")
+        )
+        st.dataframe(diagnostics, hide_index=True)
+        st.caption(f"Log completo: `{MAP_DEBUG_LOG}`")
 
 
 def chart_revenue_by_state(df: pd.DataFrame) -> None:
