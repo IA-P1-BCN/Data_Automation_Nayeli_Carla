@@ -107,22 +107,31 @@ def build_filters(datasets: dict[str, pd.DataFrame]) -> dict[str, list]:
                 df[col].dropna().astype(str).str.strip().loc[lambda s: s != ""].tolist()
             )
 
+    year_options = sorted(years)
+    state_options = sorted(states)
+
+    def _clear_filters() -> None:
+        # Los callbacks se ejecutan antes de crear los widgets, así que
+        # asignar sus claves aquí sí los devuelve al valor por defecto.
+        st.session_state["filter_years"] = year_options
+        st.session_state["filter_states"] = state_options
+
     selected_years = st.sidebar.multiselect(
         "Año",
-        options=sorted(years),
-        default=sorted(years),
+        options=year_options,
+        default=year_options,
+        key="filter_years",
         help="Filtra los datasets que tienen columna de año.",
     )
     selected_states = st.sidebar.multiselect(
         "Estado",
-        options=sorted(states),
-        default=sorted(states),
+        options=state_options,
+        default=state_options,
+        key="filter_states",
         help="Filtra los datasets que tienen columna de estado.",
     )
 
-    if st.sidebar.button("Limpiar filtros"):
-        st.session_state.clear()
-        st.rerun()
+    st.sidebar.button("Limpiar filtros", on_click=_clear_filters)
 
     return {"years": selected_years, "states": selected_states}
 
