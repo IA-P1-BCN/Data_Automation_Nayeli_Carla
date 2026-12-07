@@ -6,7 +6,9 @@ from pathlib import Path
 
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
+from plotly.subplots import make_subplots
 
 OUTPUT_DIR = Path(__file__).resolve().parent.parent / "output"
 
@@ -28,6 +30,10 @@ STATE_COLUMNS = {
     "clientes_actividad": "customer_state",
     "vendedores": "state",
 }
+
+# US-07: un mes con menos del 5% de los pedidos de un mes típico (mediana)
+# se considera incompleto (bordes del dataset) y no se dibuja.
+MIN_MONTH_SHARE_OF_MEDIAN = 0.05
 
 
 @st.cache_data
@@ -170,9 +176,94 @@ def render_kpis(entregas: pd.DataFrame) -> None:
 # ---------------------------------------------------------------------------
 
 
+def build_time_trend_figure(df: pd.DataFrame) -> tuple[go.Figure | None, list[str]]:
+    """Prepara el gráfico de ingresos (barras) y pedidos (línea) por mes.
+
+    Devuelve la figura (o ``None`` si no hay datos) y la lista de meses
+    excluidos por incompletos (ver ``MIN_MONTH_SHARE_OF_MEDIAN``).
+    """
+    required = {"year", "month", "order_id", "revenue"}
+    if df.empty or not required.issubset(df.columns):
+        return None, []
+
+    data = df[["year", "month", "order_id", "revenue"]].copy()
+    data["revenue"] = pd.to_numeric(data["revenue"], errors="coerce").fillna(0)
+    data["period"] = pd.to_datetime(
+        {"year": data["year"], "month": data["month"], "day": 1},
+        errors="coerce",
+    )
+    monthly = (
+        data.dropna(subset=["period"])
+        .groupby("period", as_index=False)
+        .agg(orders=("order_id", "size"), revenue=("revenue", "sum"))
+        .sort_values("period")
+    )
+
+    # Los bordes del dataset (p. ej. sep 2016 o sep-oct 2018) tienen muy pocos
+    # pedidos: se excluyen para que no parezca una caída de ventas. El umbral
+    # es relativo para que funcione también al filtrar un estado pequeño.
+    min_orders = monthly["orders"].median() * MIN_MONTH_SHARE_OF_MEDIAN
+    is_complete = monthly["orders"] >= min_orders
+    excluded = monthly.loc[~is_complete, "period"].dt.strftime("%b %Y").tolist()
+    monthly = monthly[is_complete]
+    if monthly.empty:
+        return None, excluded
+
+    fig = make_subplots(specs=[[{"secondary_y": True}]])
+    fig.add_trace(
+        go.Bar(
+            x=monthly["period"],
+            y=monthly["revenue"],
+            name="Ingresos (R$)",
+            hovertemplate="%{x|%b %Y}<br>Ingresos: R$ %{y:,.0f}<extra></extra>",
+        ),
+        secondary_y=False,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=monthly["period"],
+            y=monthly["orders"],
+            name="Pedidos",
+            mode="lines+markers",
+            hovertemplate="%{x|%b %Y}<br>Pedidos: %{y:,}<extra></extra>",
+        ),
+        secondary_y=True,
+    )
+
+    peak = monthly.loc[monthly["revenue"].idxmax()]
+    fig.add_annotation(
+        x=peak["period"],
+        y=peak["revenue"],
+        text=f"Pico: {peak['period']:%b %Y}",
+        showarrow=True,
+        arrowhead=2,
+    )
+
+    fig.update_layout(
+        title="Ingresos y pedidos por mes",
+        legend={"orientation": "h", "y": -0.2},
+        margin=dict(t=50, b=40),
+        hovermode="x unified",
+    )
+    fig.update_yaxes(title_text="Ingresos (R$)", secondary_y=False)
+    fig.update_yaxes(title_text="Pedidos", secondary_y=True, showgrid=False)
+    fig.update_xaxes(dtick="M2", tickformat="%b %Y", tickangle=-45)
+    return fig, excluded
+
+
 def chart_time_trend(df: pd.DataFrame) -> None:
-    """US-07: tendencia temporal (ingresos/pedidos por mes)."""
-    st.info("Gráfico de tendencia temporal (US-07) — pendiente de implementar.")
+    """US-07: tendencia temporal (ingresos y pedidos por mes)."""
+    fig, excluded = build_time_trend_figure(df)
+    if fig is None:
+        st.info("No hay datos de pedidos por mes para los filtros seleccionados.")
+        return
+
+    st.plotly_chart(fig, use_container_width=True)
+    if excluded:
+        st.caption(
+            "Meses incompletos excluidos (bordes del dataset, con muy pocos "
+            f"pedidos): {', '.join(excluded)}."
+        )
 
 
 def chart_customer_behavior(df: pd.DataFrame) -> None:
