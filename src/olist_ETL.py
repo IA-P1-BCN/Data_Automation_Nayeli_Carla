@@ -1,6 +1,7 @@
 """Extracción, validación y transformación del ETL de Olist."""
 
 import logging
+import os
 import time
 from pathlib import Path
 
@@ -158,8 +159,29 @@ def transform(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _replace_atomically(source: Path, destination: Path) -> None:
+    """Reemplaza ``destination`` por ``source`` de forma atómica.
+
+    En Windows, ``os.replace`` puede fallar si otro proceso (por ejemplo,
+    Streamlit) está leyendo el CSV en ese instante; se reintenta unas veces.
+    """
+    for attempt in range(5):
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError:
+            if attempt == 4:
+                raise
+            time.sleep(0.2)
+
+
 def run_etl() -> None:
-    """Ejecuta el pipeline completo y guarda los CSV en ``output/``."""
+    """Ejecuta el pipeline completo y guarda los CSV en ``output/``.
+
+    Primero valida todos los datasets y escribe cada resultado en un fichero
+    temporal. Solo si todo es correcto reemplaza los CSV definitivos, de modo
+    que un fallo a mitad no deja una mezcla de datos nuevos y viejos.
+    """
     start = time.perf_counter()
     logger.info("Inicio del ETL de Olist")
 
@@ -167,19 +189,42 @@ def run_etl() -> None:
     logger.info("Conexión a MySQL OK")
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    # Limpiar temporales de ejecuciones anteriores que se interrumpieron.
+    # Se ignoran los recientes para no interferir con otro ETL en marcha.
+    for stale_tmp in OUTPUT_DIR.glob("*.tmp"):
+        if time.time() - stale_tmp.stat().st_mtime > 3600:
+            stale_tmp.unlink(missing_ok=True)
+
     summary: list[str] = []
+    pending: list[tuple[Path, Path, str]] = []
     failed = False
 
     try:
-        payments_total = get_payments_total(engine)
         query_paths = sorted(QUERIES_DIR.glob("*.sql"))
-
         if not query_paths:
             raise FileNotFoundError(
                 f"No se encontraron consultas .sql en {QUERIES_DIR}"
             )
+
+        found = {path.stem for path in query_paths}
+        expected = set(GRAIN_KEYS)
+        missing = expected - found
+        if missing:
+            raise FileNotFoundError(
+                "Faltan consultas para datasets esperados: "
+                + ", ".join(sorted(missing))
+            )
+        unknown = found - expected
+        if unknown:
+            raise ValueError(
+                "Consultas sin clave en GRAIN_KEYS: "
+                + ", ".join(sorted(unknown))
+            )
+
         total = len(query_paths)
         logger.info("%d consultas encontradas en %s/", total, QUERIES_DIR.name)
+
+        payments_total = get_payments_total(engine)
 
         for position, query_path in enumerate(query_paths, start=1):
             dataset_name = query_path.stem
@@ -189,7 +234,8 @@ def run_etl() -> None:
             df = transform(extract(query_path, engine))
             logger.info("%s %d filas, %d columnas", step, len(df), len(df.columns))
 
-            # Validar siempre antes de guardar: si falla, el CSV no se escribe.
+            # Validar siempre antes de escribir: si algo falla, no se
+            # reemplaza ningún CSV.
             summary.append(validate_grain(df, dataset_name))
             revenue_line = validate_revenue(df, dataset_name, payments_total)
             if revenue_line:
@@ -197,13 +243,33 @@ def run_etl() -> None:
             logger.info("%s validación OK", step)
 
             output_path = OUTPUT_DIR / f"{dataset_name}.csv"
-            df.to_csv(output_path, index=False)
-            logger.info("%s guardado en %s/%s", step, OUTPUT_DIR.name, output_path.name)
+            tmp_path = output_path.with_name(
+                f".{output_path.name}.{os.getpid()}.tmp"
+            )
+            pending.append((tmp_path, output_path, dataset_name))
+            df.to_csv(tmp_path, index=False)
+
+        # Todos los datasets están validados y escritos en temporal: ahora
+        # se reemplazan los CSV definitivos.
+        for position, (tmp_path, output_path, dataset_name) in enumerate(
+            pending, start=1
+        ):
+            _replace_atomically(tmp_path, output_path)
+            logger.info(
+                "[%d/%d] %s: guardado en %s/%s",
+                position,
+                total,
+                dataset_name,
+                OUTPUT_DIR.name,
+                output_path.name,
+            )
 
         elapsed = time.perf_counter() - start
         logger.info("ETL terminado: %d CSV en %s/ (%.1f s)", total, OUTPUT_DIR.name, elapsed)
     except Exception:
         failed = True
+        for tmp_path, _, _ in pending:
+            tmp_path.unlink(missing_ok=True)
         raise
     finally:
         logger.info("=== Resumen de validación (US-03) ===")

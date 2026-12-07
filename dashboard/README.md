@@ -15,6 +15,8 @@ Abre en el navegador: `http://localhost:8501`.
 
 > Si `output/` está vacío o falta un CSV, el dashboard muestra un mensaje indicando que ejecutes `python main.py` primero.
 
+> Tras regenerar los CSV, basta con recargar la página: la caché del dashboard se invalida automáticamente cuando cambia la fecha de modificación de un archivo.
+
 ## Datos que consume
 
 El dashboard lee estos archivos (generados por `python main.py`):
