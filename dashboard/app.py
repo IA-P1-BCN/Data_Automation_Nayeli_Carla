@@ -35,6 +35,9 @@ STATE_COLUMNS = {
 # se considera incompleto (bordes del dataset) y no se dibuja.
 MIN_MONTH_SHARE_OF_MEDIAN = 0.05
 
+# US-07: grupos de clientes según su número de pedidos.
+CUSTOMER_SEGMENTS = ["1 compra", "2 compras", "3+ compras"]
+
 
 @st.cache_data
 def load_csv(name: str) -> pd.DataFrame:
@@ -266,9 +269,92 @@ def chart_time_trend(df: pd.DataFrame) -> None:
         )
 
 
+def build_customer_behavior_figure(
+    df: pd.DataFrame,
+) -> tuple[go.Figure | None, float, float]:
+    """Prepara el gráfico de % de clientes y % de ingresos por nº de compras.
+
+    Agrupa a los clientes en "1 compra", "2 compras" y "3+ compras".
+    Devuelve la figura (o ``None`` si no hay datos), el % de clientes que
+    repiten y el % de ingresos que aportan.
+    """
+    required = {"customer_unique_id", "orders", "revenue"}
+    if df.empty or not required.issubset(df.columns):
+        return None, 0.0, 0.0
+
+    data = df[["customer_unique_id", "orders", "revenue"]].copy()
+    data["orders"] = pd.to_numeric(data["orders"], errors="coerce")
+    data["revenue"] = pd.to_numeric(data["revenue"], errors="coerce").fillna(0)
+    data = data.dropna(subset=["orders"])
+    if data.empty:
+        return None, 0.0, 0.0
+
+    data["segment"] = pd.cut(
+        data["orders"],
+        bins=[0, 1, 2, float("inf")],
+        labels=CUSTOMER_SEGMENTS,
+    )
+    segments = (
+        data.groupby("segment", observed=False)
+        .agg(customers=("customer_unique_id", "size"), revenue=("revenue", "sum"))
+        .reset_index()
+    )
+
+    total_customers = segments["customers"].sum()
+    total_revenue = segments["revenue"].sum()
+    segments["% de clientes"] = segments["customers"] / total_customers * 100
+    segments["% de ingresos"] = (
+        segments["revenue"] / total_revenue * 100 if total_revenue else 0.0
+    )
+
+    is_repeat = segments["segment"] != CUSTOMER_SEGMENTS[0]
+    repeat_customers_pct = float(segments.loc[is_repeat, "% de clientes"].sum())
+    repeat_revenue_pct = float(segments.loc[is_repeat, "% de ingresos"].sum())
+
+    long = segments.melt(
+        id_vars=["segment", "customers"],
+        value_vars=["% de clientes", "% de ingresos"],
+        var_name="Medida",
+        value_name="Porcentaje",
+    )
+    fig = px.bar(
+        long,
+        x="segment",
+        y="Porcentaje",
+        color="Medida",
+        barmode="group",
+        text_auto=".1f",
+        custom_data=["customers"],
+        labels={"segment": "Compras por cliente", "Porcentaje": "%"},
+        title="Clientes de 1 compra vs. clientes que repiten",
+    )
+    fig.update_traces(
+        hovertemplate=(
+            "%{x}<br>%{y:.1f}%<br>Clientes en el grupo: %{customdata[0]:,}"
+            "<extra></extra>"
+        ),
+    )
+    fig.update_layout(
+        yaxis={"range": [0, 105], "ticksuffix": "%"},
+        legend={"orientation": "h", "y": -0.2, "title": None},
+        margin=dict(t=50, b=40),
+    )
+    return fig, repeat_customers_pct, repeat_revenue_pct
+
+
 def chart_customer_behavior(df: pd.DataFrame) -> None:
-    """US-07: comportamiento de clientes."""
-    st.info("Gráfico de comportamiento de clientes (US-07) — pendiente de implementar.")
+    """US-07: comportamiento de clientes (1 compra vs. repetidores)."""
+    fig, repeat_customers_pct, repeat_revenue_pct = build_customer_behavior_figure(df)
+    if fig is None:
+        st.info("No hay datos de clientes para los filtros seleccionados.")
+        return
+
+    st.plotly_chart(fig, use_container_width=True)
+    st.caption(
+        f"Solo el {repeat_customers_pct:.1f}% de los clientes repite compra, "
+        f"pero aporta el {repeat_revenue_pct:.1f}% de los ingresos. "
+        "Filtros: año de la primera compra y estado del último pedido."
+    )
 
 
 def chart_revenue_by_state(df: pd.DataFrame) -> None:
