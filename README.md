@@ -43,7 +43,7 @@ streamlit run dashboard/app.py     # opens the dashboard
 
 ### Requirements
 
-- Python 3.10 or newer
+- Python 3.11 or newer (tested with 3.12)
 - Git
 - MySQL 8.0 or newer. The easiest way is [Docker Desktop](https://www.docker.com/products/docker-desktop/)
 - Optional: MySQL Workbench, to explore the tables
@@ -64,6 +64,8 @@ source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
+`requirements.txt` pins the exact versions that were tested, so everyone installs the same environment.
+
 ### 3. Create your `.env`
 
 ```bash
@@ -82,7 +84,7 @@ DB_NAME=olist
 
 > [!IMPORTANT]
 > `.env` holds your password and is never uploaded to Git (it is in `.gitignore`).
-> Use only letters and numbers in the password: some symbols break shell commands.
+> Symbols such as `@`, `:`, `/`, `#` or `%` are allowed in the password: the connection URL escapes them automatically.
 
 ### 4. Start MySQL
 
@@ -193,9 +195,10 @@ flowchart LR
    query and returns a pandas DataFrame.
 4. **Transform.** `transform()` is the place for cleaning before export. Today the SQL already
    returns clean columns, so it passes the data through unchanged.
-5. **Validate.** Grain check and revenue check (see below). **If a check fails, the ETL stops
-   before writing that CSV**, so the dashboard never reads wrong data.
-6. **Export.** `output/<query_name>.csv` is written (or replaced).
+5. **Validate.** Grain check and revenue check (see below). **If any check fails, the ETL stops
+   before touching the final CSVs**, so a failed run never leaves a mix of new and old data.
+6. **Export.** Each validated dataset is written to a temporary file first; only when all of them
+   pass are the final `output/<query_name>.csv` files replaced, one by one and atomically.
 7. **Report.** The log shows every step and a validation summary. The program exits with code `0`
    (OK) or `1` (error), so another script or a scheduled task can tell whether it worked.
 

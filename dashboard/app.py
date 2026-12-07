@@ -39,16 +39,24 @@ MIN_MONTH_SHARE_OF_MEDIAN = 0.05
 CUSTOMER_SEGMENTS = ["1 compra", "2 compras", "3+ compras"]
 
 
-@st.cache_data
+@st.cache_data(max_entries=8)
+def _load_csv(path: str, mtime_ns: int) -> pd.DataFrame:
+    """Carga un CSV cacheado; ``mtime_ns`` invalida la caché al regenerarlo."""
+    return pd.read_csv(path)
+
+
 def load_csv(name: str) -> pd.DataFrame:
-    """Carga un CSV de ``output/`` con caché.
+    """Carga un CSV de ``output/`` con caché ligada a la fecha del fichero.
+
+    Incluir ``mtime_ns`` en la clave hace que, tras ejecutar ``python main.py``,
+    una recarga de la página lea los CSV nuevos sin reiniciar Streamlit.
 
     Lanza ``FileNotFoundError`` si el archivo no existe.
     """
     path = OUTPUT_DIR / name
     if not path.exists():
         raise FileNotFoundError(f"Missing output/{name}")
-    return pd.read_csv(path)
+    return _load_csv(str(path), path.stat().st_mtime_ns)
 
 
 def load_datasets() -> dict[str, pd.DataFrame]:
