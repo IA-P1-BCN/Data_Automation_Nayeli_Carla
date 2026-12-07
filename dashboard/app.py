@@ -285,7 +285,7 @@ def chart_time_trend(df: pd.DataFrame) -> None:
         st.info("No hay datos de pedidos por mes para los filtros seleccionados.")
         return
 
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
     if excluded:
         st.caption(
             "Meses incompletos excluidos (bordes del dataset, con muy pocos "
@@ -373,7 +373,7 @@ def chart_customer_behavior(df: pd.DataFrame) -> None:
         st.info("No hay datos de clientes para los filtros seleccionados.")
         return
 
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
     st.caption(
         f"Solo el {repeat_customers_pct:.1f}% de los clientes repite compra, "
         f"pero aporta el {repeat_revenue_pct:.1f}% de los ingresos. "
@@ -415,7 +415,7 @@ def chart_revenue_by_state(df: pd.DataFrame) -> None:
         xaxis={"categoryorder": "total descending", "tickangle": -45},
         margin=dict(t=50, b=40),
     )
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
 
 
 def chart_top_sellers_categories(
@@ -452,7 +452,7 @@ def chart_top_sellers_categories(
                 yaxis={"categoryorder": "total ascending"},
                 margin=dict(t=50, l=10, r=10),
             )
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
 
     with tabs[1]:
         if vendedores.empty or not {"seller_id", "revenue"}.issubset(vendedores.columns):
@@ -481,7 +481,7 @@ def chart_top_sellers_categories(
                 yaxis={"categoryorder": "total ascending"},
                 margin=dict(t=50, l=10, r=10),
             )
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
 
 
 # ---------------------------------------------------------------------------
