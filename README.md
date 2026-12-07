@@ -255,7 +255,7 @@ while writing a query.
 | `clientes_actividad` | one real customer | `customer_unique_id` | `customer_state`, `first_purchase_year` |
 | `catalogo_productos` | one product with sales | `product_id` | none |
 | `vendedores` | one seller with sales | `seller_id` | `state` (seller's state, **not** the customer's) |
-| `entregas_retrasos` | one order | `order_id` | `customer_state`, `year`, `month` |
+| `entregas_retrasos` | one order | `order_id` | `customer_state`, `year`, `month` (also `customer_city` for the top cities chart) |
 
 The keys match `GRAIN_KEYS` in `src/config.py`. The ETL fails if any key is duplicated.
 
@@ -282,7 +282,7 @@ All KPIs come from `entregas_retrasos`, so the year and state filters apply to a
 | Axis | Chart | Source dataset |
 | :--- | :--- | :--- |
 | Time | Revenue by month | `entregas_retrasos` |
-| Geography | Revenue by customer state: bar chart and Brazil choropleth map | `entregas_retrasos` |
+| Geography | Revenue by customer state (bar chart and Brazil choropleth map) and top 10 cities | `entregas_retrasos` |
 | Categories | Top 10 categories by revenue | `catalogo_productos` |
 | Sellers | Top sellers: revenue vs average review score | `vendedores` |
 

@@ -33,7 +33,7 @@ El dashboard lee estos archivos (generados por `python main.py`):
 
 | Archivo | Grano (1 fila = …) | Se usa para |
 |---|---|---|
-| `output/entregas_retrasos.csv` | un pedido (`order_id`) | KPIs, filtro año/estado, tendencia temporal, mapa de Brasil e ingresos por estado |
+| `output/entregas_retrasos.csv` | un pedido (`order_id`) | KPIs, filtro año/estado, tendencia temporal, mapa de Brasil, ingresos por estado y top ciudades |
 | `output/clientes_actividad.csv` | un cliente real (`customer_unique_id`) | comportamiento de clientes, filtro año/estado |
 | `output/catalogo_productos.csv` | un producto (`product_id`) | top categorías por ingresos |
 | `output/vendedores.csv` | un vendedor (`seller_id`) | top vendedores por ingresos, filtro estado |
@@ -72,6 +72,7 @@ Se muestran arriba con `st.metric` y se calculan sobre `entregas_retrasos` **ya 
 |---|---|---|---|
 | **Mapa de Brasil** (US-12) | Coroplético con ingresos por estado; color logarítmico (los ingresos están concentrados en SP) y bordes blancos para distinguir las UF; el tooltip muestra estado, ingresos y pedidos | `entregas_retrasos`: `customer_state`, `revenue`; límites en `dashboard/brazil_states.geojson` | Sí (año, estado) |
 | **Ingresos por estado** (US-08) | Barras con la suma de ingresos por estado, ordenado de mayor a menor | `entregas_retrasos`: `customer_state`, `revenue` | Sí (año, estado) |
+| **Top 10 ciudades por ingresos** | Barras horizontales con las 10 ciudades del cliente que más facturan, como "Ciudad (UF)"; el tooltip muestra los pedidos y debajo se indica qué % de los ingresos suman. Agrupa por ciudad **y** estado porque hay 163 nombres de ciudad repetidos en varios estados | `entregas_retrasos`: `customer_city`, `customer_state`, `revenue` | Sí (año, estado) |
 | **Top 10 categorías por ingresos** (US-08) | Barras horizontales con las 10 categorías con más ingresos (nombre en inglés) | `catalogo_productos`: `category`, `revenue` | No (dataset sin año/estado) |
 | **Top 10 vendedores por ingresos** (US-08) | Barras horizontales con los 10 vendedores con más ingresos | `vendedores`: `seller_id`, `revenue` | Sí (estado del vendedor) |
 | **Tendencia temporal** (US-07) | Barras de ingresos y línea de pedidos por mes, con el mes pico anotado; los meses incompletos de los bordes del dataset se excluyen y se listan en una nota | `entregas_retrasos`: `year`, `month`, `order_id`, `revenue` | Sí (año, estado) |
@@ -122,8 +123,8 @@ streamlit run dashboard/app.py
 Resultado esperado:
 - `python main.py` termina con `=== 8 comprobaciones OK ===` y escribe los 4 CSV en `output/`.
 - `streamlit run dashboard/app.py` abre `http://localhost:8501`, muestra los 5 KPIs y los
-  5 gráficos (mapa de Brasil, tendencia temporal, comportamiento de clientes, ingresos por
-  estado y top vendedores/categorías) y la tabla resumen por estado (27 filas), y los filtros
+  6 gráficos (mapa de Brasil, tendencia temporal, comportamiento de clientes, ingresos por
+  estado, top ciudades y top vendedores/categorías) y la tabla resumen por estado (27 filas), y los filtros
   de año/estado recalculan KPIs, gráficos y tabla.
 - Con MySQL en marcha, **Actualizar datos (ETL)** muestra *"Datos actualizados desde MySQL."*
 
