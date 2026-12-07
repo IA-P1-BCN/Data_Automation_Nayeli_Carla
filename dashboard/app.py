@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pandas as pd
@@ -10,7 +11,13 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-OUTPUT_DIR = Path(__file__).resolve().parent.parent / "output"
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+OUTPUT_DIR = PROJECT_ROOT / "output"
+
+# US-11: `streamlit run dashboard/app.py` solo ve la carpeta dashboard/.
+# Añadimos la raíz del proyecto para poder importar `src` (el ETL).
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 # Datasets esperados por el dashboard (nombre -> archivo CSV).
 DATASETS = {
@@ -552,16 +559,60 @@ def render_charts(filtered: dict[str, pd.DataFrame]) -> None:
         )
 
 
+# ---------------------------------------------------------------------------
+# US-11: botón para volver a ejecutar el ETL desde el dashboard.
+# ---------------------------------------------------------------------------
+
+
+def render_etl_button() -> None:
+    """Botón en la barra lateral que regenera los CSV de ``output/``.
+
+    Si el ETL va bien, borra la caché y recarga la página para leer los
+    CSV nuevos. Si falla (por ejemplo, MySQL apagado), muestra el error
+    sin romper el dashboard: los CSV anteriores siguen ahí.
+    """
+    st.sidebar.header("Datos")
+
+    # Tras st.rerun() se pierde lo mostrado antes, así que guardamos
+    # el aviso de éxito en session_state y lo enseñamos en la nueva carga.
+    if st.session_state.pop("etl_success", False):
+        st.sidebar.success("Datos actualizados desde MySQL.")
+
+    if not st.sidebar.button("Actualizar datos (ETL)"):
+        return
+
+    # Import aquí: solo hace falta (y solo conecta a MySQL) al pulsar.
+    from src.olist_ETL import run_etl
+
+    try:
+        with st.spinner("Ejecutando el ETL... puede tardar un minuto."):
+            run_etl()
+    except Exception as exc:  # noqa: BLE001 - cualquier fallo se muestra al usuario
+        st.sidebar.error(
+            f"No se pudo actualizar: {exc}\n\n"
+            "Comprueba que MySQL está en marcha. Se siguen mostrando los datos anteriores."
+        )
+        return
+
+    st.cache_data.clear()
+    st.session_state["etl_success"] = True
+    st.rerun()
+
+
 def main() -> None:
     """Punto de entrada del dashboard."""
     st.set_page_config(page_title="Dashboard Olist", layout="wide")
     st.title("📊 Dashboard Olist")
     st.caption("Análisis de pedidos, clientes, vendedores y entregas.")
 
+    # Antes de comprobar output/: si está vacío, el botón permite generarlo.
+    render_etl_button()
+
     if not output_has_csv():
         st.warning(
             "La carpeta `output/` está vacía o no contiene CSVs. "
-            "Ejecuta `python main.py` para generar los datasets."
+            "Ejecuta `python main.py` o pulsa **Actualizar datos (ETL)** "
+            "en la barra lateral para generar los datasets."
         )
         st.stop()
 
