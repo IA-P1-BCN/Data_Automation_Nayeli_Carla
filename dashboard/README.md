@@ -13,9 +13,19 @@ streamlit run dashboard/app.py  # 2) abre el dashboard
 
 Abre en el navegador: `http://localhost:8501`.
 
-> Si `output/` está vacío o falta un CSV, el dashboard muestra un mensaje indicando que ejecutes `python main.py` primero.
+> Si `output/` está vacío o falta un CSV, el dashboard muestra un mensaje indicando que ejecutes `python main.py` primero (o que pulses **Actualizar datos (ETL)**, ver abajo).
 
 > Tras regenerar los CSV, basta con recargar la página: la caché del dashboard se invalida automáticamente cuando cambia la fecha de modificación de un archivo.
+
+## Actualizar datos desde el dashboard (US-11)
+
+En la barra lateral, sección **Datos**, el botón **Actualizar datos (ETL)** hace lo mismo que `python main.py` sin salir del navegador:
+
+1. Ejecuta el ETL (`run_etl()`): lee MySQL, valida el grano y los ingresos, y regenera `output/*.csv`.
+2. Si va bien, limpia la caché (`st.cache_data.clear()`), recarga la página y muestra *"Datos actualizados desde MySQL."*
+3. Si falla (por ejemplo, MySQL apagado o `.env` incorrecto), muestra el error en la barra lateral y el dashboard sigue con los datos anteriores. El mensaje nunca incluye la contraseña.
+
+El botón aparece aunque `output/` esté vacío, así que sirve para generar los CSV la primera vez. Necesita MySQL en marcha (`docker compose up -d`).
 
 ## Datos que consume
 
@@ -66,6 +76,23 @@ Se muestran arriba con `st.metric` y se calculan sobre `entregas_retrasos` **ya 
 | **Tendencia temporal** (US-07) | Barras de ingresos y línea de pedidos por mes, con el mes pico anotado; los meses incompletos de los bordes del dataset se excluyen y se listan en una nota | `entregas_retrasos`: `year`, `month`, `order_id`, `revenue` | Sí (año, estado) |
 | **Comportamiento de clientes** (US-07) | Barras agrupadas con el % de clientes y el % de ingresos según compras por cliente (1, 2 y 3+); debajo se resume cuánto pesan los clientes que repiten | `clientes_actividad`: `customer_unique_id`, `orders`, `revenue` | Sí (año de la primera compra, estado) |
 
+## Resumen por estado (US-11)
+
+Debajo de los gráficos hay una tabla con **una fila por estado del cliente**: los mismos KPIs de arriba, pero desglosados. Sirve para comparar regiones (por ejemplo, con todos los datos RJ tiene un 12,1% de entregas con retraso frente al 4,5% de SP).
+
+| Columna | Cálculo (sobre `entregas_retrasos` ya filtrado) |
+|---|---|
+| **Estado** | `customer_state` |
+| **Pedidos** | `COUNT(order_id)` |
+| **Ingresos (R$)** | `SUM(revenue)` |
+| **Ticket medio (R$)** | `ingresos / pedidos` |
+| **% con retraso** | `mean(is_late) * 100` (solo pedidos entregados) |
+| **Nota media** | `AVG(review_score)` (ignorando nulos) |
+
+- Por defecto se ordena por ingresos; haz clic en una cabecera para ordenar por otra columna.
+- **Descargar CSV** descarga la tabla tal como se ve, con los filtros aplicados (`olist_resumen_por_estado.csv`).
+- La suma de pedidos e ingresos de la tabla coincide con los KPIs.
+
 ## Captura
 
 ![Dashboard Olist](../docs/dashboard.png)
@@ -95,4 +122,6 @@ Resultado esperado:
 - `python main.py` termina con `=== 8 comprobaciones OK ===` y escribe los 4 CSV en `output/`.
 - `streamlit run dashboard/app.py` abre `http://localhost:8501`, muestra los 5 KPIs y los
   4 gráficos (tendencia temporal, comportamiento de clientes, ingresos por estado y top
-  vendedores/categorías), y los filtros de año/estado recalculan KPIs y gráficos.
+  vendedores/categorías) y la tabla resumen por estado (27 filas), y los filtros de año/estado
+  recalculan KPIs, gráficos y tabla.
+- Con MySQL en marcha, **Actualizar datos (ETL)** muestra *"Datos actualizados desde MySQL."*
