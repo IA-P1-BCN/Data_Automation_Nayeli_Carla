@@ -502,6 +502,68 @@ def chart_revenue_by_state(df: pd.DataFrame) -> None:
     st.plotly_chart(fig, width="stretch")
 
 
+def _format_city(city: str) -> str:
+    """'rio de janeiro' -> 'Rio de Janeiro' (Olist guarda las ciudades en minúsculas)."""
+    small_words = {"de", "da", "do", "das", "dos", "e"}
+    words = str(city).strip().split()
+    return " ".join(
+        w if (i > 0 and w in small_words) else w.capitalize()
+        for i, w in enumerate(words)
+    )
+
+
+def build_top_cities(df: pd.DataFrame, top_n: int = 10) -> pd.DataFrame:
+    """Top ciudades del cliente por ingresos.
+
+    Agrupa por ciudad **y** estado: en Olist hay ciudades con el mismo
+    nombre en estados distintos (p. ej. "alvorada", en RS y TO).
+    """
+    needed = {"customer_city", "customer_state", "revenue"}
+    if df.empty or not needed.issubset(df.columns):
+        return pd.DataFrame()
+
+    data = df.assign(revenue=pd.to_numeric(df["revenue"], errors="coerce").fillna(0))
+    top = (
+        data.groupby(["customer_city", "customer_state"], as_index=False)
+        .agg(revenue=("revenue", "sum"), orders=("revenue", "size"))
+        .nlargest(top_n, "revenue")
+    )
+    top["city"] = (
+        top["customer_city"].map(_format_city) + " (" + top["customer_state"] + ")"
+    )
+    return top[["city", "revenue", "orders"]].reset_index(drop=True)
+
+
+def chart_top_cities(df: pd.DataFrame) -> None:
+    """Top 10 ciudades por ingresos (barras horizontales)."""
+    if not df.empty and "customer_city" not in df.columns:
+        st.info(
+            "Falta la columna `customer_city`: vuelve a ejecutar el ETL "
+            "(`python main.py` o el botón **Actualizar datos**)."
+        )
+        return
+
+    top = build_top_cities(df)
+    if top.empty:
+        st.info("No hay datos de ciudades para los filtros seleccionados.")
+        return
+
+    fig = px.bar(
+        top.sort_values("revenue"),
+        x="revenue",
+        y="city",
+        orientation="h",
+        labels={"city": "Ciudad (estado)", "revenue": "Ingresos (R$)", "orders": "Pedidos"},
+        title="Top 10 ciudades por ingresos",
+        text_auto=".2s",
+        hover_data={"orders": ":,"},
+    )
+    fig.update_layout(margin=dict(t=50, l=10, r=10))
+    st.plotly_chart(fig, width="stretch")
+    share = top["revenue"].sum() / pd.to_numeric(df["revenue"], errors="coerce").sum()
+    st.caption(f"Estas 10 ciudades suman el {share:.1%} de los ingresos de la selección.")
+
+
 def chart_top_sellers_categories(
     vendedores: pd.DataFrame,
     catalogo: pd.DataFrame,
@@ -656,6 +718,9 @@ def render_charts(filtered: dict[str, pd.DataFrame]) -> None:
     with right:
         st.markdown("#### Ingresos por estado")
         chart_revenue_by_state(filtered.get("entregas_retrasos", pd.DataFrame()))
+
+        st.markdown("#### Top ciudades")
+        chart_top_cities(filtered.get("entregas_retrasos", pd.DataFrame()))
 
         st.markdown("#### Top vendedores y categorías")
         chart_top_sellers_categories(
